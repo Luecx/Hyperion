@@ -45,8 +45,8 @@ int main(int argc, char** argv) try {
     auto loaded = Clock::now();
 
     std::cout << "Hyperion | " << path << '\n'
-              << "Geometry-only import: artificial elastic material, zero initial velocity.\n"
-              << "Deck EOS, strength, failure, loading and termination are not applied.\n"
+              << "Initial velocity is zero (loading cards not applied).\n"
+              << "Initial loading and termination controls are not applied. Constitutive update is not LS-DYNA validated.\n"
               << "Particles: " << input.model.particles().size()
               << " | Materials: " << input.model.materials().size()
               << " | h: " << input.h << " | dt: " << input.dt

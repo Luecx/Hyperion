@@ -14,12 +14,23 @@ Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math and r
 The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk]`.
 It defaults to 100 steps and no VTK output.
 
-The current reader is geometry-only: `*NODE`, `*ELEMENT_SPH` (including particle mass),
-`*PART`, and density from `*MAT_ELASTIC` or `*MAT_JOHNSON_COOK` (including TITLE forms).
-The solver uses one artificial elastic material per referenced material ID with zero initial
-velocity. LS-DYNA constitutive laws, EOS, initial velocities, external loads, and termination
-controls are not applied. The program reports this on startup. It is not yet a physical
-LS-DYNA simulation. Included decks and other element types are rejected.
+The reader imports `*NODE`, `*ELEMENT_SPH` (including particle mass),
+`*PART`, `*MAT_ELASTIC`, `*MAT_JOHNSON_COOK`, and `*EOS_GRUNEISEN`
+(including TITLE forms). Each Johnson-Cook material is paired with its
+part's equation of state. The EOS supplies pressure; the strength law supplies
+deviatoric stress using a Jaumann elastic predictor and radial return.
+The supported Johnson-Cook options are VP=1, RATEOP=0, IT=1, SPALL=3 and
+non-eroding failure (EROD=1); the EOS assumes V0=1. Unsupported options
+are rejected rather than silently substituted. Zero EFMIN selects 1e-6.
+The logarithmic rate factor is clamped below the reference rate.
+Plastic strain, damage and spall state persist through spatial sorting and
+can be written to VTK.
+
+This is a first-order split constitutive update, not a validated reproduction
+of the LS-DYNA integrator. Initial velocities are still zero; external loads,
+bulk viscosity controls, adaptive time stepping and termination controls
+are not applied. The program reports the loading limitation on startup.
+Included decks and other element types are rejected.
 The default smoothing length is 1.3 times the cube root of the median particle volume
 (mass divided by reference density). The initial time step comes from
 `*CONTROL_TIMESTEP` if positive, otherwise 0.01 times h in the placeholder units.
@@ -33,8 +44,10 @@ sizes and a common smoothing length. Input IDs are mapped to internal particle i
 - `src/solver/solver.cu`: rebuild sequence, physical step sequence, one-time initialization.
 - `src/solver/dispatch.cu`: batching, device validity gate and retries, error handling.
 - `src/kernels/*.cu`: functions taking only the raw device pointers required; small host launch functions take Fields.
-- `src/materials/elastic.cu`: one particle material update.
-- `src/io/keyword.cpp`: geometry, masses, part-to-material IDs and density import.
+- `src/materials/elastic.cu`: linear elastic update.
+- `src/materials/johnson_cook.{hpp,cu}`: strength law, persistent history and GPU update.
+- `src/materials/gruneisen.hpp`: pressure equation of state.
+- `src/io/keyword.cpp`: geometry, masses, part-to-material/EOS association and constitutive parameters.
 - `src/io/vtk.cpp`: downloads and writes output.
 - `src/solver/profiling.*`: timing only.
 
@@ -74,7 +87,7 @@ physical step. avg GPU is the CUDA event interval divided by accepted steps
 
 ## Tests
 
-- CPU: math, Morton coordinates, kernel, elastic material, model.
+- CPU: math, Morton coordinates, kernel, elastic material, model, keyword reader, Johnson-Cook and Gruneisen material points.
 - GPU: sparse grid and exact CSR neighborhood vs brute force, sort ID mapping,
   changed positions, invalid coordinates; rigid translation checks batch
   invalidation and retry; deforming wave checks fresh CSR, reused CSR and cache.

@@ -5,7 +5,7 @@
 
 namespace sph {
 
-// Geometry import for the current elastic solver.
+// Geometry and supported material/EOS import.
 struct KeywordInput {
     Model model;
     Real h;

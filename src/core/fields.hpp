@@ -2,6 +2,7 @@
 
 #include "core/field.hpp"
 #include "core/types.hpp"
+#include "materials/johnson_cook.hpp"
 
 namespace sph {
 
@@ -28,6 +29,7 @@ struct Fields {
     Field<Real>   density         {N};
     Field<Real>   energy          {N};
     Field<Sym3>   stress          {N};
+    Field<JohnsonCookState> plastic_history {N};
     Field<Index>  material        {N};
     Field<Index>  id              {N};
 
@@ -38,6 +40,7 @@ struct Fields {
     Field<Real>   density_sort    {N};
     Field<Real>   energy_sort     {N};
     Field<Sym3>   stress_sort     {N};
+    Field<JohnsonCookState> plastic_history_sort {N};
     Field<Index>  material_sort   {N};
     Field<Index>  id_sort         {N};
 

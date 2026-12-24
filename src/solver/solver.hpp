@@ -18,11 +18,12 @@ struct ResultParticle {
     Real mass, rho, energy;
     Sym3 stress;
     Index id, material;
+    JohnsonCookState plastic_history{};
 };
 
 class Solver {
     Config config_;
-    std::vector<ElasticMaterial> materials_;
+    std::vector<Material> materials_;
     Fields fields_;
     const bool reuse_;
     const bool cache_gradients_;

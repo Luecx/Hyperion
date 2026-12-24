@@ -76,6 +76,24 @@ auto read_fields(const std::string& line, const std::array<int, N>& widths, Pars
 }
 
 struct Element { Id node, part; Real mass; };
+struct Part { Id material, eos; };
+struct MaterialCard {
+    Real density{}, E{}, nu{};
+    bool plastic{};
+    JohnsonCook strength{};
+    int records{};
+};
+struct MaterialKey {
+    Id material, eos;
+    bool operator==(const MaterialKey& other) const {
+        return material == other.material && eos == other.eos;
+    }
+};
+struct MaterialKeyHash {
+    size_t operator()(const MaterialKey& key) const {
+        return std::hash<Id>{}(key.material) ^ (std::hash<Id>{}(key.eos) << 1);
+    }
+};
 
 template<class Map, class K, class V>
 void insert_unique(Map& map, K key, V value, const char* message) {
@@ -90,8 +108,10 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
 
     std::unordered_map<Id, Vec3> nodes;
     std::vector<Element> elements;
-    std::unordered_map<Id, Id> part_material;
-    std::unordered_map<Id, Real> material_density;
+    std::unordered_map<Id, Part> parts;
+    std::unordered_map<Id, MaterialCard> material_cards;
+    std::unordered_map<Id, Gruneisen> eos_cards;
+    Id current_material = 0;
     std::string line, keyword;
     size_t line_no = 0;
     int card = 0;
@@ -129,16 +149,81 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
                 elements.push_back(e);
             } else if ((keyword == "*PART" || keyword == "*PART_TITLE") && card == 1) {
                 auto p = read_fields(line, std::array<int,3>{10,10,10}, [](const auto& a) {
-                    return std::make_pair(id_value(a[0]), id_value(a[2]));
+                    return std::make_pair(id_value(a[0]), Part{id_value(a[2]),0});
                 });
-                insert_unique(part_material, p.first, p.second, "duplicate part ID");
-            } else if (((keyword == "*MAT_ELASTIC" || keyword == "*MAT_JOHNSON_COOK") && card == 0) ||
-                       ((keyword == "*MAT_ELASTIC_TITLE" || keyword == "*MAT_JOHNSON_COOK_TITLE") && card == 1)) {
-                auto m = read_fields(line, std::array<int,2>{10,10}, [](const auto& a) {
-                    return std::make_pair(id_value(a[0]), real_value(a[1]));
+                try {
+                    p.second.eos = read_fields(line, std::array<int,4>{10,10,10,10}, [](const auto& a) {
+                        return a[3] == "0" ? Id(0) : id_value(a[3]);
+                    });
+                } catch (const std::invalid_argument&) {}
+                insert_unique(parts, p.first, p.second, "duplicate part ID");
+            } else if ((keyword == "*MAT_ELASTIC" && card == 0) ||
+                       (keyword == "*MAT_ELASTIC_TITLE" && card == 1)) {
+                auto m = read_fields(line, std::array<int,4>{10,10,10,10}, [](const auto& a) {
+                    MaterialCard result{};
+                    result.density=real_value(a[1]); result.E=real_value(a[2]); result.nu=real_value(a[3]);
+                    return std::make_pair(id_value(a[0]),result);
                 });
-                if (m.second <= 0) throw std::invalid_argument("material density must be positive");
-                insert_unique(material_density, m.first, m.second, "duplicate material ID");
+                insert_unique(material_cards,m.first,m.second,"duplicate material ID");
+            } else if (keyword == "*MAT_JOHNSON_COOK" || keyword == "*MAT_JOHNSON_COOK_TITLE") {
+                int row = card - (keyword == "*MAT_JOHNSON_COOK_TITLE" ? 1 : 0);
+                if (row == 0) {
+                    auto m = read_fields(line, std::array<int,8>{10,10,10,10,10,10,10,10}, [](const auto& a) {
+                        if (real_value(a[5])!=0 || real_value(a[6])!=1 || real_value(a[7])!=0)
+                            throw std::invalid_argument("supported Johnson-Cook option: VP=1, RATEOP=0, DTF=0");
+                        MaterialCard result{};
+                        result.density=real_value(a[1]);
+                        result.plastic=true;
+                        result.strength.shear=real_value(a[2]);
+                        result.records=1;
+                        return std::make_pair(id_value(a[0]),result);
+                    });
+                    current_material=m.first;
+                    insert_unique(material_cards,m.first,m.second,"duplicate material ID");
+                } else if (row >= 1 && row <= 3) {
+                    auto& m=material_cards.at(current_material);
+                    auto& jc=m.strength;
+                    if (row==1) {
+                        read_fields(line,std::array<int,8>{10,10,10,10,10,10,10,10},[&](const auto& a){
+                            jc.A=real_value(a[0]);jc.B=real_value(a[1]);jc.n=real_value(a[2]);
+                            jc.C=real_value(a[3]);jc.m=real_value(a[4]);
+                            jc.melt_temperature=real_value(a[5]);jc.reference_temperature=real_value(a[6]);
+                            jc.reference_rate=real_value(a[7]);
+                            return 0;
+                        });
+                    } else if (row==2) {
+                        read_fields(line,std::array<int,8>{10,10,10,10,10,10,10,10},[&](const auto& a){
+                            if (real_value(a[2])!=3 || real_value(a[3])!=1)
+                                throw std::invalid_argument("supported Johnson-Cook option: SPALL=3, IT=1");
+                            jc.heat_capacity=real_value(a[0]);jc.tensile_pressure=real_value(a[1]);
+                            jc.D1=real_value(a[4]);jc.D2=real_value(a[5]);
+                            jc.D3=real_value(a[6]);jc.D4=real_value(a[7]);
+                            return 0;
+                        });
+                    } else {
+                        read_fields(line,std::array<int,4>{10,10,10,10},[&](const auto& a){
+                            if (real_value(a[2])!=1)
+                                throw std::invalid_argument("only EROD=1 is supported");
+                            jc.D5=real_value(a[0]);jc.minimum_fracture_strain=real_value(a[3]);
+                            if (jc.minimum_fracture_strain==0) jc.minimum_fracture_strain=Real(1e-6);
+                            return 0;
+                        });
+                    }
+                    ++m.records;
+                }
+            } else if (keyword == "*EOS_GRUNEISEN" || keyword == "*EOS_GRUNEISEN_TITLE") {
+                int row=card-(keyword=="*EOS_GRUNEISEN_TITLE" ? 1 : 0);
+                if (row==0) {
+                    auto e=read_fields(line,std::array<int,8>{10,10,10,10,10,10,10,10},[](const auto& a){
+                        Gruneisen eos{real_value(a[1]),real_value(a[2]),real_value(a[3]),real_value(a[4]),
+                            real_value(a[5]),real_value(a[6]),real_value(a[7])};
+                        return std::make_pair(id_value(a[0]),eos);
+                    });
+                    insert_unique(eos_cards,e.first,e.second,"duplicate EOS ID");
+                } else if (row==1) {
+                    Real v0=read_fields(line,std::array<int,1>{10},[](const auto& a){return real_value(a[0]);});
+                    if (v0!=1) throw std::invalid_argument("only V0=1 is supported");
+                }
             } else if (keyword == "*CONTROL_TIMESTEP" && card == 0) {
                 dt = read_fields(line, std::array<int,1>{10}, [](const auto& a) { return real_value(a[0]); });
             }
@@ -154,7 +239,7 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
         throw std::invalid_argument("invalid h or dt override");
 
     Model model;
-    std::unordered_map<Id, Index> solver_material;
+    std::unordered_map<MaterialKey, Index, MaterialKeyHash> solver_material;
     std::unordered_set<Id> used_nodes;
     used_nodes.reserve(elements.size());
     std::vector<double> volume;
@@ -162,30 +247,37 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
 
     for (const Element& e : elements) {
         const auto node = nodes.find(e.node);
-        const auto part = part_material.find(e.part);
-        if (node == nodes.end() || part == part_material.end())
+        const auto part = parts.find(e.part);
+        if (node == nodes.end() || part == parts.end())
             throw std::runtime_error("SPH element references missing node or part");
         if (!used_nodes.insert(e.node).second)
             throw std::runtime_error("multiple SPH elements reference one node");
 
-        const Id mid = part->second;
-        auto material = solver_material.find(mid);
+        const MaterialKey key{part->second.material,part->second.eos};
+        auto material = solver_material.find(key);
         if (material == solver_material.end()) {
-            const auto rho = material_density.find(mid);
-            if (rho == material_density.end())
-                throw std::runtime_error("missing supported material density for material " + std::to_string(mid));
-
-            // Only mass and density are imported. A common artificial
-            // elastic wave speed is used for testing the numerical solver.
-            Index index = model.add_material({rho->second, Real(100) * rho->second, Real(0.25)});
-            material = solver_material.emplace(mid, index).first;
+            const auto card = material_cards.find(key.material);
+            if (card == material_cards.end())
+                throw std::runtime_error("missing supported material " + std::to_string(key.material));
+            const auto& m = card->second;
+            Index index;
+            if (m.plastic) {
+                const auto eos = eos_cards.find(key.eos);
+                if (m.records != 4 || eos == eos_cards.end())
+                    throw std::runtime_error("incomplete Johnson-Cook or Gruneisen material");
+                index=model.add_johnson_cook(m.density,m.strength,eos->second);
+            } else {
+                if (key.eos != 0) throw std::runtime_error("EOS with elastic material is not supported");
+                index=model.add_material({m.density,m.E,m.nu});
+            }
+            material = solver_material.emplace(key,index).first;
         }
 
         const Real rho = model.materials()[material->second].density;
         volume.push_back(double(e.mass) / double(rho));
 
-        // Geometry-only import: deck initial velocities, failure and
-        // constitutive parameters are intentionally not applied.
+        // Material-point validation stage: the deck's initial velocities
+        // and loading are intentionally not applied yet.
         model.add_particle({node->second, Vec3{}, e.mass, material->second});
     }
 

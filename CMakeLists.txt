@@ -24,6 +24,10 @@ add_executable(test_keyword tests/test_keyword.cpp src/io/keyword.cpp)
 target_link_libraries(test_keyword PRIVATE sph_headers)
 add_test(NAME keyword COMMAND test_keyword)
 
+add_executable(test_materials tests/test_materials.cpp)
+target_link_libraries(test_materials PRIVATE sph_headers)
+add_test(NAME materials COMMAND test_materials)
+
 if(SPH_ENABLE_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
@@ -40,6 +44,7 @@ if(SPH_ENABLE_CUDA)
         src/kernels/kinematics.cu
         src/kernels/integration.cu
         src/materials/elastic.cu
+        src/materials/johnson_cook.cu
         src/io/vtk.cpp)
     target_link_libraries(sph PUBLIC sph_headers CUDA::cudart)
     set_target_properties(sph PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED YES)

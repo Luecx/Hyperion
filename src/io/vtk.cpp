@@ -24,9 +24,10 @@ std::vector<ResultParticle> Solver::download() const {
     auto stress = download_field(fields_.stress);
     auto id = download_field(fields_.id);
     auto material = download_field(fields_.material);
+    auto history = download_field(fields_.plastic_history);
     std::vector<ResultParticle> result(fields_.N);
     for (size_t i = 0; i < result.size(); ++i)
-        result[i] = {x[i], v[i], mass[i], rho[i], energy[i], stress[i], id[i], material[i]};
+        result[i] = {x[i], v[i], mass[i], rho[i], energy[i], stress[i], id[i], material[i], history[i]};
     return result;
 }
 
@@ -42,6 +43,9 @@ void Solver::write_vtk(const std::string& path) const {
     auto scalar=[&](const char* name,const char* t,auto fn){out<<"SCALARS "<<name<<' '<<t<<" 1\nLOOKUP_TABLE default\n";for(auto& p:particles) out<<fn(p)<<'\n';};
     scalar("density",type,[](auto p){return p.rho;});scalar("mass",type,[](auto p){return p.mass;});scalar("internal_energy",type,[](auto p){return p.energy;});
     scalar("particle_id","unsigned_int",[](auto p){return p.id;});scalar("material_id","unsigned_int",[](auto p){return p.material;});
+    scalar("plastic_strain",type,[](auto p){return p.plastic_history.plastic_strain;});
+    scalar("damage",type,[](auto p){return p.plastic_history.damage;});
+    scalar("spalled","int",[](auto p){return int(p.plastic_history.spalled);});
     out<<"TENSORS stress "<<type<<'\n';for(auto& p:particles) for(int i=0;i<3;++i) out<<p.stress.at(i,0)<<' '<<p.stress.at(i,1)<<' '<<p.stress.at(i,2)<<'\n';
     if(!out) throw std::runtime_error("failed writing VTK");
 }

@@ -28,6 +28,7 @@ void upload_positions(Fields& f, const std::vector<Vec3>& p) {
     SPH_CUDA(cudaMemset(f.density.data(), 0, f.N * sizeof(Real)));
     SPH_CUDA(cudaMemset(f.energy.data(), 0, f.N * sizeof(Real)));
     SPH_CUDA(cudaMemset(f.stress.data(), 0, f.N * sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(f.plastic_history.data(), 0, f.N * sizeof(JohnsonCookState)));
     SPH_CUDA(cudaMemset(f.material.data(), 0, f.N * sizeof(Index)));
     SPH_CUDA(cudaMemset(f.error.data(), 0, sizeof(int)));
 }

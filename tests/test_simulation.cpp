@@ -52,12 +52,45 @@ int main() try {
         require(std::abs(q.energy-r.energy)<Real(1e-7),"reuse energy differs from fresh CSR");
     };check(v[i]);check(w[i]);stressed=stressed||std::abs(ref[i].stress.xx)>Real(1e-6);}
     require(stressed,"no elastic stress developed");
+    // Homogeneous shear: exercise the GPU strength update, material history
+    // and spatial reordering without requiring an impact/loading model.
+    Model plastic;
+    JohnsonCook jc{};
+    jc.shear=10; jc.A=Real(0.1); jc.B=1; jc.n=Real(0.5);
+    jc.C=Real(0.02); jc.m=1; jc.melt_temperature=1000;
+    jc.reference_temperature=300; jc.reference_rate=1; jc.heat_capacity=2;
+    jc.tensile_pressure=-3; jc.D1=Real(2.5);
+    Index jc_id=plastic.add_johnson_cook(1,jc,{2,Real(1.2),0,0,Real(1.5),0,0});
+    for(int i=0;i<125;++i) {
+        Vec3 x{dx*(i%5),dx*((i/5)%5),dx*(i/25)};
+        plastic.add_particle({x,{x.y,0,0},dx*dx*dx,jc_id});
+    }
+    setting("SPH_REUSE","0");
+    setting("SPH_CACHE_GRADIENT","0");
+    Solver shear(plastic,{Real(0.13),Real(0.02)});
+    shear.run(1);
+    auto before=ordered(shear);
+    bool yielded=false;
+    for(const auto& q:before) {
+        yielded=yielded || q.plastic_history.plastic_strain>0;
+        require(!q.plastic_history.spalled && q.plastic_history.damage<1,"unexpected shear failure");
+    }
+    require(yielded,"no plastic strain developed in shear");
+    shear.run(1);
+    auto after=ordered(shear);
+    for(size_t i=0;i<after.size();++i) {
+        require(after[i].id==before[i].id,"JC particle mapping changed");
+        require(after[i].plastic_history.plastic_strain>=before[i].plastic_history.plastic_strain &&
+            after[i].plastic_history.damage>=before[i].plastic_history.damage,"JC history lost during rebuild");
+    }
+
     // Single isolated particle: zero-length CSR and gradient storage, with
     // repeated invalidation due to rigid translation and no stress.
     Model isolated;
     Index solo = isolated.add_material({1,100,Real(0.25)});
     isolated.add_particle({{0,0,0},{Real(0.25),0,0},1,solo});
     setting("SPH_SKIN","0.01");
+    setting("SPH_REUSE","1");
     Solver single(isolated,{Real(0.13),Real(0.01)});
     single.run(5);
     auto one=single.download();

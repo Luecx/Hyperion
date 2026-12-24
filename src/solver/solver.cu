@@ -77,8 +77,11 @@ void Solver::iteration(bool profile) {
     compute_kinematics(fields_, config_.h, cache_gradients_);
     mark(P::kinematics_end);
 
-    for (size_t i = 0; i < materials_.size(); ++i)
-        update_material(fields_, Index(i), materials_[i], config_.dt);
+    for (size_t i = 0; i < materials_.size(); ++i) {
+        const auto& m = materials_[i];
+        if (m.plastic) update_johnson_cook(fields_, Index(i), m, config_.dt);
+        else update_material(fields_, Index(i), {m.density,m.E,m.nu}, config_.dt);
+    }
     mark(P::material_end);
 
     // Fuses the position update and neighbor validity check.
@@ -110,7 +113,8 @@ Solver::Solver(const Model& model, Config config)
     }));
 
     std::vector<Vec3> position, velocity;
-    std::vector<Real> mass, density;
+    std::vector<Real> mass, density, energy;
+    std::vector<Sym3> stress;
     std::vector<Index> material, id;
     for (const Particle& p : model.particles()) {
         CellCoord coord{};
@@ -120,7 +124,14 @@ Solver::Solver(const Model& model, Config config)
         position.push_back(p.position);
         velocity.push_back(p.velocity);
         mass.push_back(p.mass);
-        density.push_back(materials_[p.material].density);
+        const auto& mat = materials_[p.material];
+        density.push_back(mat.density);
+        Real e = mat.plastic ? mat.eos.e0/mat.density : Real(0);
+        Real pressure = 0;
+        if (mat.plastic && !gruneisen_pressure(mat.eos,mat.density,mat.density,e,pressure))
+            throw std::invalid_argument("invalid initial pressure");
+        energy.push_back(e);
+        stress.push_back({-pressure,-pressure,-pressure,0,0,0});
         material.push_back(p.material);
     }
     upload(fields_.position, position);
@@ -130,8 +141,9 @@ Solver::Solver(const Model& model, Config config)
     upload(fields_.id, id);
     upload(fields_.material, material);
 
-    SPH_CUDA(cudaMemset(fields_.energy.data(), 0, fields_.N * sizeof(Real)));
-    SPH_CUDA(cudaMemset(fields_.stress.data(), 0, fields_.N * sizeof(Sym3)));
+    upload(fields_.energy, energy);
+    upload(fields_.stress, stress);
+    SPH_CUDA(cudaMemset(fields_.plastic_history.data(), 0, fields_.N * sizeof(JohnsonCookState)));
     SPH_CUDA(cudaMemset(fields_.error.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.rebuild_needed.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.step_active.data(), 0, sizeof(int)));

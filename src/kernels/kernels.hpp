@@ -23,6 +23,7 @@ void compute_weighted_stress(Fields& f);
 void update_momentum(Fields& f, Real h, Real dt, bool cache_gradients);
 void compute_kinematics(Fields& f, Real h, bool cache_gradients);
 void update_material(Fields& f, Index id, ElasticMaterial m, Real dt);
+void update_johnson_cook(Fields& f, Index id, Material m, Real dt);
 void update_positions(Fields& f, Real dt, Real width, Vec3 origin, Real skin);
 
 } // namespace sph
