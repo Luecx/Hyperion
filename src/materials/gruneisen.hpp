@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/types.hpp"
+#include "core/failure_reason.hpp"
 
 namespace sph {
 
@@ -14,9 +14,10 @@ struct Gruneisen {
 
 SPH_HD inline bool gruneisen_pressure(
     const Gruneisen& eos, Real rho0, Real rho,
-    Real specific_energy, Real& pressure) {
-    if (!finite(rho0) || rho0 <= 0 || !finite(rho) || rho <= 0 ||
-        !finite(specific_energy)) return false;
+    Real specific_energy, Real& pressure, FailureReason* reason = nullptr) {
+    if (!finite(rho0) || rho0 <= 0) return fail(reason,FailureReason::eos_reference_density);
+    if (!finite(rho) || rho <= 0) return fail(reason,FailureReason::density);
+    if (!finite(specific_energy)) return fail(reason,FailureReason::energy);
 
     const Real mu = rho / rho0 - Real(1);
     const Real energy = rho0 * specific_energy;
@@ -27,13 +28,13 @@ SPH_HD inline bool gruneisen_pressure(
         const Real denominator = Real(1) - (eos.s1 - Real(1))*mu
             - eos.s2*mu*x - eos.s3*mu*x*x;
         // Beyond the compression pole the constitutive law is invalid.
-        if (!finite(denominator) || denominator <= 0) return false;
+        if (!finite(denominator) || denominator <= 0) return fail(reason,FailureReason::eos_compression_pole);
         const Real numerator = Real(1) + (Real(1) - eos.gamma0/Real(2))*mu
             - eos.a*mu*mu/Real(2);
         cold *= numerator / (denominator*denominator);
     }
     pressure = cold + (eos.gamma0 + eos.a*mu)*energy;
-    return finite(pressure);
+    return finite(pressure) || fail(reason,FailureReason::eos_pressure);
 }
 
 } // namespace sph

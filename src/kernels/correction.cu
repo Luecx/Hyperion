@@ -7,7 +7,7 @@ __global__ void compute_correction_kernel(
     int n, const Vec3* position, const Real* mass, const Real* density,
     const Offset* offsets, const int* neighbors, Vec3* gradients, Sym3* correction,
     Real h, bool enabled, const int* rebuild_needed, int* step_active,
-    int* accepted_steps, int* fallback, int* error) {
+    int* accepted_steps, int* fallback, FailureView failure) {
     int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
 
     // GPU-side dispatch gate, fused into the first kernel.
@@ -20,7 +20,7 @@ __global__ void compute_correction_kernel(
 
     Sym3 B = identity_sym();
     bool valid = finite(density[i]) && density[i] > 0;
-    if (!valid) atomicOr(error, invalid_state);
+    if (!valid) capture_failure(failure,i,FailureStage::correction,FailureReason::density,invalid_state);
 
     if (enabled || gradients) {
         Sym3 M{};
@@ -42,11 +42,12 @@ __global__ void compute_correction_kernel(
 
 __global__ void compute_weighted_stress_kernel(
     int n, const Sym3* stress, const Sym3* correction, const Real* density,
-    Mat3* weighted, const int* step_active, int* error) {
+    Mat3* weighted, const int* step_active, FailureView failure) {
     int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i >= n || !*step_active) return;
     if (!finite(density[i]) || density[i] <= 0 || !finite(stress[i])) {
-        atomicOr(error, invalid_state);
+        capture_failure(failure,i,FailureStage::weighted_stress,
+            !finite(density[i]) || density[i] <= 0 ? FailureReason::density : FailureReason::stress,invalid_state);
         weighted[i] = Mat3{};
         return;
     }
@@ -60,14 +61,14 @@ void compute_correction(Fields& f, Real h, bool enabled, bool cache_gradients, b
         f.neighbor_offsets.data(), f.neighbors.data(),
         cache_gradients ? f.kernel_gradients.data() : nullptr, f.correction.data(),
         h, enabled, f.rebuild_needed.data(), f.step_active.data(), f.accepted_steps.data(),
-        profile ? f.fallback.data() : nullptr, f.error.data());
+        profile ? f.fallback.data() : nullptr, failure_view(f));
     SPH_CUDA(cudaGetLastError());
 }
 
 void compute_weighted_stress(Fields& f) {
     compute_weighted_stress_kernel<<<blocks(int(f.N)), threads>>>(
         int(f.N), f.stress.data(), f.correction.data(), f.density.data(),
-        f.weighted_stress.data(), f.step_active.data(), f.error.data());
+        f.weighted_stress.data(), f.step_active.data(), failure_view(f));
     SPH_CUDA(cudaGetLastError());
 }
 

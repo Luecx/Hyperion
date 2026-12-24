@@ -31,6 +31,7 @@ void upload_positions(Fields& f, const std::vector<Vec3>& p) {
     SPH_CUDA(cudaMemset(f.plastic_history.data(), 0, f.N * sizeof(JohnsonCookState)));
     SPH_CUDA(cudaMemset(f.material.data(), 0, f.N * sizeof(Index)));
     SPH_CUDA(cudaMemset(f.error.data(), 0, sizeof(int)));
+    SPH_CUDA(cudaMemset(f.first_failure.data(), 0, sizeof(FailureRecord)));
 }
 
 int main() try {
@@ -130,6 +131,30 @@ int main() try {
     require(buffer.data()==address && buffer.capacity()>=20 && buffer.size()==2, "scratch capacity not reused");
     buffer.resize_discard(15);
     require(buffer.data()==address && buffer.size()==15, "scratch regrowth within capacity");
+    // Force a material failure in one isolated particle: verify the snapshot
+    // and that another failing launch cannot replace the first record.
+    Fields bad(1);
+    upload_positions(bad,{{0,0,0}});
+    Real rho = 1;
+    Mat3 L{};
+    L.a[0][0] = 2;
+    int active = 1;
+    SPH_CUDA(cudaMemcpy(bad.density.data(),&rho,sizeof(rho),cudaMemcpyHostToDevice));
+    SPH_CUDA(cudaMemcpy(bad.velocity_grad.data(),&L,sizeof(L),cudaMemcpyHostToDevice));
+    SPH_CUDA(cudaMemcpy(bad.step_active.data(),&active,sizeof(active),cudaMemcpyHostToDevice));
+    Material mat{};
+    mat.density=1;
+    bad.attempted_step=123;
+    update_johnson_cook(bad,0,mat,1);
+    auto failure=read(bad.first_failure)[0];
+    require(failure.stage==int(FailureStage::johnson_cook) &&
+        failure.reason==FailureReason::density && failure.step==123 &&
+        failure.particle_id==0 && failure.has_gradient &&
+        failure.has_material_trial && failure.trial_density==-1,
+        "incorrect first-failure snapshot");
+    bad.attempted_step=124;
+    update_johnson_cook(bad,0,mat,1);
+    require(read(bad.first_failure)[0].step==123,"first failure overwritten");
     std::cout << "PASS: sparse grid, CSR vs brute force, permutation, moving and invalid coordinates\n";
     return 0;
 } catch(const std::exception& e) {

@@ -1,4 +1,5 @@
 #include "solver/solver.hpp"
+#include "core/failure_report.hpp"
 #include <chrono>
 #include <algorithm>
 
@@ -8,6 +9,11 @@ void Solver::check_errors() const {
     SPH_CUDA(cudaDeviceSynchronize());
     int flags = 0;
     SPH_CUDA(cudaMemcpy(&flags, fields_.error.data(), sizeof(int), cudaMemcpyDeviceToHost));
+    if (flags & (invalid_state | invalid_coordinate)) {
+        FailureRecord record{};
+        SPH_CUDA(cudaMemcpy(&record,fields_.first_failure.data(),sizeof(record),cudaMemcpyDeviceToHost));
+        if (record.stage != 0) throw std::runtime_error(format_failure(record,config_.dt));
+    }
     if (flags & invalid_coordinate) throw std::runtime_error("Morton coordinate range exceeded");
     if (flags & invalid_state) throw std::runtime_error("nonfinite or nonpositive physical state");
     if (flags & neighbor_mismatch) throw std::runtime_error("Verlet count/fill mismatch");
@@ -46,8 +52,12 @@ void Solver::execute(int steps, bool report) {
             // on the device. Retry only the unaccepted iterations after rebuild.
             SPH_CUDA(cudaMemsetAsync(fields_.accepted_steps.data(), 0, sizeof(int), 0));
             const int dispatch = std::min(dispatch_limit_, remaining);
-            for (int j = 0; j < dispatch; ++j)
+            for (int j = 0; j < dispatch; ++j) {
+                // Skipped dispatches are a suffix: every active launch before
+                // invalidation corresponds to this physical step number.
+                fields_.attempted_step = iteration_ + uint64_t(j) + 1;
                 iteration(logging && dispatch == remaining && j + 1 == dispatch);
+            }
 
             check_errors();
             int accepted = 0, stale = 0;

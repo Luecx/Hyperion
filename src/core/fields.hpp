@@ -2,7 +2,7 @@
 
 #include "core/field.hpp"
 #include "core/types.hpp"
-#include "materials/johnson_cook.hpp"
+#include "core/failure.hpp"
 
 namespace sph {
 
@@ -79,6 +79,8 @@ struct Fields {
     Field<int>    step_active     {1};
     Field<int>    accepted_steps  {1};
     Field<int>    error           {1};
+    Field<FailureRecord> first_failure {1};
+    uint64_t attempted_step = 0; // host-side launch metadata
     Field<int>    fallback        {1};
 
     explicit Fields(size_t n) : N(validate(n)) {}
@@ -107,5 +109,12 @@ private:
         return n;
     }
 };
+
+inline FailureView failure_view(Fields& f) {
+    return {f.first_failure.data(),f.error.data(),f.attempted_step,
+        f.id.data(),f.material.data(),f.position.data(),f.velocity.data(),
+        f.density.data(),f.energy.data(),f.stress.data(),f.plastic_history.data(),
+        f.velocity_grad.data()};
+}
 
 } // namespace sph

@@ -73,7 +73,13 @@ for the current geometry; it is not reused across physical steps.
 The GPU flags the list stale once a particle moves at least 0.49 * skin from
 its reference position. Later queued steps cannot perform physics until a rebuild;
 the host counts committed steps and retries skipped steps. The position update
-and validity check share one kernel.
+and validity check share one kernel. On a physical failure, a single
+device-side record captures the first detected failing thread, kernel,
+attempted physical step, stable internal particle/material IDs, current
+state and available trial values. The host prints it at the usual batch
+boundary; there are no additional synchronization points. Concurrent
+failures within one kernel may select any failing thread. The IDs match VTK,
+not the original external keyword node numbering.
 
 ## Benchmark settings
 

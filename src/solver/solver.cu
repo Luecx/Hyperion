@@ -145,6 +145,7 @@ Solver::Solver(const Model& model, Config config)
     upload(fields_.stress, stress);
     SPH_CUDA(cudaMemset(fields_.plastic_history.data(), 0, fields_.N * sizeof(JohnsonCookState)));
     SPH_CUDA(cudaMemset(fields_.error.data(), 0, sizeof(int)));
+    SPH_CUDA(cudaMemset(fields_.first_failure.data(), 0, sizeof(FailureRecord)));
     SPH_CUDA(cudaMemset(fields_.rebuild_needed.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.step_active.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.accepted_steps.data(), 0, sizeof(int)));

@@ -23,7 +23,9 @@ int main() try {
     require(gruneisen_pressure(eos,1,Real(0.9),0,p) && close(p,Real(-0.4)),"EOS expansion");
     require(gruneisen_pressure(eos,1,1,2,p) && close(p,3),"EOS energy");
     require(gruneisen_pressure(eos,1,Real(1.1),0,p) && close(p,Real(0.4096/0.9604)),"EOS compression");
-    require(!gruneisen_pressure(eos,1,0,0,p),"EOS invalid density");
+    FailureReason reason=FailureReason::none;
+    require(!gruneisen_pressure(eos,1,0,0,p,&reason) && reason==FailureReason::density,"EOS invalid density");
+    require(!gruneisen_pressure(eos,1,100,0,p,&reason) && reason==FailureReason::eos_compression_pole,"EOS compression pole");
 
     JohnsonCook m{};
     m.shear=10; m.A=1; m.B=2; m.n=Real(0.5); m.C=Real(0.02); m.m=1;
@@ -53,6 +55,11 @@ int main() try {
         && failed.damage==1 && von_mises(stress)==0,"damage failure");
     require(johnson_cook_update(failed_material,L,1,0,0,{},failed,stress)
         && failed.damage==1 && von_mises(stress)==0,"damage persists");
+
+    JohnsonCookState invalid{};
+    invalid.plastic_strain=-1;
+    require(!johnson_cook_update(m,L,1,0,0,{},invalid,stress,&reason) &&
+        reason==FailureReason::jc_input,"JC invalid history reason");
 
     JohnsonCookState spall{};
     require(johnson_cook_update(m,L,1,-4,0,{},spall,stress) && spall.spalled && von_mises(stress)==0,"spall state");

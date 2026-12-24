@@ -5,15 +5,19 @@ namespace sph {
 __global__ void update_positions_kernel(
     int n, Vec3* position, const Vec3* velocity, Real dt, Real width, Vec3 origin,
     const Vec3* reference, Real threshold2, const int* step_active,
-    int* rebuild_needed, int* error) {
+    int* rebuild_needed, FailureView failure) {
     int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
     // Do not read rebuild_needed here: other threads in this kernel write it.
     if (i >= n || !*step_active) return;
 
     const Vec3 x = position[i] + velocity[i] * dt;
-    if (!finite(x)) { atomicOr(error, invalid_state); return; }
+    if (!finite(x)) {
+        capture_vector_failure(failure,i,FailureStage::drift,FailureReason::position,invalid_state,x);
+        return;
+    }
     CellCoord coord{};
-    if (!cell_coordinate(x, origin, width, coord)) atomicOr(error, invalid_coordinate);
+    if (!cell_coordinate(x, origin, width, coord))
+        capture_vector_failure(failure,i,FailureStage::drift,FailureReason::coordinate,invalid_coordinate,x);
     position[i] = x;
 
     // Fuse the validity check into the drift; no extra kernel or reduction.
@@ -27,7 +31,7 @@ void update_positions(Fields& f, Real dt, Real width, Vec3 origin, Real skin) {
     update_positions_kernel<<<blocks(int(f.N)), threads>>>(
         int(f.N), f.position.data(), f.velocity.data(), dt, width, origin,
         f.reference_pos.data(), threshold * threshold, f.step_active.data(),
-        f.rebuild_needed.data(), f.error.data());
+        f.rebuild_needed.data(), failure_view(f));
     SPH_CUDA(cudaGetLastError());
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/types.hpp"
+#include "core/failure_reason.hpp"
 
 namespace sph {
 
@@ -86,10 +86,10 @@ SPH_HD inline Sym3 deviatoric_trial(Sym3 old, const Mat3& L, Real G, Real dt) {
 SPH_HD inline bool johnson_cook_update(
     const JohnsonCook& m, const Mat3& L, Real dt,
     Real pressure, Real specific_energy, Sym3 old,
-    JohnsonCookState& state, Sym3& deviatoric_stress) {
+    JohnsonCookState& state, Sym3& deviatoric_stress, FailureReason* reason = nullptr) {
     if (!finite(dt) || dt <= 0 || !finite(pressure) || !finite(specific_energy) ||
         !finite(state.plastic_strain) || state.plastic_strain < 0 ||
-        !finite(state.damage) || state.damage < 0) return false;
+        !finite(state.damage) || state.damage < 0) return fail(reason,FailureReason::jc_input);
 
     if (state.spalled || pressure < m.tensile_pressure) {
         state.spalled = true;
@@ -104,9 +104,9 @@ SPH_HD inline bool johnson_cook_update(
     const Real temperature = normalized_temperature(m,specific_energy);
     const Sym3 trial = deviatoric_trial(old,L,m.shear,dt);
     const Real q = von_mises(trial);
-    if (!finite(q)) return false;
+    if (!finite(q)) return fail(reason,FailureReason::jc_trial_stress);
     const Real initial_yield = jc_flow_stress(m,state.plastic_strain,0,temperature);
-    if (!finite(initial_yield) || initial_yield < 0) return false;
+    if (!finite(initial_yield) || initial_yield < 0) return fail(reason,FailureReason::jc_initial_yield);
     if (q <= initial_yield || q == 0) {
         deviatoric_stress = trial;
         return true;
@@ -114,14 +114,14 @@ SPH_HD inline bool johnson_cook_update(
 
     const Real stiffness = Real(3)*m.shear;
     Real lo = 0, hi = q/stiffness;
-    if (!finite(hi) || hi <= 0) return false;
+    if (!finite(hi) || hi <= 0) return fail(reason,FailureReason::jc_return_bracket);
     // The yield residual decreases monotonically for nonnegative hardening
     // and rate sensitivity at fixed temperature.
     const int iterations = sizeof(Real) == sizeof(float) ? 26 : 54;
     for (int k=0;k<iterations;++k) {
         const Real mid = lo + (hi-lo)*Real(0.5);
         const Real flow = jc_flow_stress(m,state.plastic_strain+mid,mid/dt,temperature);
-        if (!finite(flow)) return false;
+        if (!finite(flow)) return fail(reason,FailureReason::jc_flow_stress);
         if (q-stiffness*mid > flow) lo = mid;
         else hi = mid;
     }
@@ -138,20 +138,21 @@ SPH_HD inline bool johnson_cook_update(
         if (m.D2 != 0) {
             // At zero equivalent stress a nonzero triaxiality law is
             // singular; require an explicitly regularized model instead.
-            if (m.D3 != 0 && q_new <= 0) return false;
+            if (m.D3 != 0 && q_new <= 0) return fail(reason,FailureReason::jc_fracture_singularity);
             const Real ratio = m.D3 != 0 ? pressure/q_new : Real(0);
             const Real d3 = m.D3 < 0 ? -m.D3 : m.D3;
             fracture += m.D2*::exp(d3*ratio);
         }
         fracture *= (Real(1)+m.D4*jc_log_rate(m,increment/dt)) *
             (Real(1)+m.D5*temperature);
-        if (!finite(fracture)) return false;
+        if (!finite(fracture)) return fail(reason,FailureReason::jc_fracture_strain);
         if (fracture < m.minimum_fracture_strain) fracture = m.minimum_fracture_strain;
         state.damage = clamp_unit(state.damage + increment/fracture);
         if (state.damage >= 1) deviatoric_stress = {};
     }
 
-    return finite(deviatoric_stress) && finite(state.plastic_strain) && finite(state.damage);
+    return (finite(deviatoric_stress) && finite(state.plastic_strain) && finite(state.damage)) ||
+        fail(reason,FailureReason::jc_result);
 }
 
 } // namespace sph
