@@ -20,6 +20,10 @@ add_executable(test_math tests/test_math.cpp)
 target_link_libraries(test_math PRIVATE sph_headers)
 add_test(NAME math COMMAND test_math)
 
+add_executable(test_keyword tests/test_keyword.cpp src/io/keyword.cpp)
+target_link_libraries(test_keyword PRIVATE sph_headers)
+add_test(NAME keyword COMMAND test_keyword)
+
 if(SPH_ENABLE_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
@@ -40,8 +44,8 @@ if(SPH_ENABLE_CUDA)
     target_link_libraries(sph PUBLIC sph_headers CUDA::cudart)
     set_target_properties(sph PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED YES)
 
-    add_executable(sph_demo src/main.cpp)
-    target_link_libraries(sph_demo PRIVATE sph)
+    add_executable(hyperion src/main.cpp src/io/keyword.cpp)
+    target_link_libraries(hyperion PRIVATE sph)
 
     add_executable(test_grid tests/test_grid.cpp)
     target_link_libraries(test_grid PRIVATE sph)

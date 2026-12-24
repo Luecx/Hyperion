@@ -1,15 +1,30 @@
 # Hyperion
 
-A data-oriented CUDA solver for classical solid SPH. The initial benchmark is a dimensionless elastic wave.
+A data-oriented CUDA solver for classical solid SPH. The command-line entry point reads an LS-DYNA keyword file.
 
 ## Build and run
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build -j
     ctest --test-dir build --output-on-failure
-    ./build/sph_demo 4
+    ./build/hyperion input.k --steps 100
 
-Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math tests only.
+Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math and reader tests.
+
+The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk]`.
+It defaults to 100 steps and no VTK output.
+
+The current reader is geometry-only: `*NODE`, `*ELEMENT_SPH` (including particle mass),
+`*PART`, and density from `*MAT_ELASTIC` or `*MAT_JOHNSON_COOK` (including TITLE forms).
+The solver uses one artificial elastic material per referenced material ID with zero initial
+velocity. LS-DYNA constitutive laws, EOS, initial velocities, external loads, and termination
+controls are not applied. The program reports this on startup. It is not yet a physical
+LS-DYNA simulation. Included decks and other element types are rejected.
+The default smoothing length is 1.3 times the cube root of the median particle volume
+(mass divided by reference density). The initial time step comes from
+`*CONTROL_TIMESTEP` if positive, otherwise 0.01 times h in the placeholder units.
+Both can be overridden on the command line. The automatic h assumes comparable particle
+sizes and a common smoothing length. Input IDs are mapped to internal particle indices.
 
 ## Read the code
 
@@ -19,6 +34,7 @@ Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math tests
 - `src/solver/dispatch.cu`: batching, device validity gate and retries, error handling.
 - `src/kernels/*.cu`: functions taking only the raw device pointers required; small host launch functions take Fields.
 - `src/materials/elastic.cu`: one particle material update.
+- `src/io/keyword.cpp`: geometry, masses, part-to-material IDs and density import.
 - `src/io/vtk.cpp`: downloads and writes output.
 - `src/solver/profiling.*`: timing only.
 
@@ -36,9 +52,9 @@ and validity check share one kernel.
 
 ## Benchmark settings
 
-    SPH_REUSE=1 SPH_CACHE_GRADIENT=0 ./build/sph_demo 4
-    SPH_REUSE=1 SPH_CACHE_GRADIENT=1 ./build/sph_demo 4
-    SPH_REUSE=0 ./build/sph_demo 4
+    SPH_REUSE=1 SPH_CACHE_GRADIENT=0 ./build/hyperion input.k --steps 100
+    SPH_REUSE=1 SPH_CACHE_GRADIENT=1 ./build/hyperion input.k --steps 100
+    SPH_REUSE=0 ./build/hyperion input.k --steps 100
 
 SPH_REUSE=0 now uses the same CSR algorithm, but without a skin and with a
 rebuild every step. It is not the former direct grid-walk implementation.
@@ -47,7 +63,7 @@ comparison focused on list reuse.
 
 Defaults: SPH_SKIN=0.1 (fraction of 2h), SPH_CHECK_EVERY=64,
 SPH_RENORMALIZE=1, SPH_REUSE=1, SPH_CACHE_GRADIENT=0, SPH_LOG_EVERY=100.
-The program overwrites wave_*.vtk with each run.
+VTK output is written only when `--output` is given.
 
 The correction and weighted-stress launches are now separate for clarity.
 The spatial and physical discretization is otherwise unchanged. Floating-point
