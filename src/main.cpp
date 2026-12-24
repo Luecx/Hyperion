@@ -1,6 +1,7 @@
 #include "io/keyword.hpp"
 #include "solver/solver.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <string>
@@ -44,9 +45,11 @@ int main(int argc, char** argv) try {
     auto input = read_keyword(path, h, dt);
     auto loaded = Clock::now();
 
+    auto moving = std::count_if(input.model.particles().begin(), input.model.particles().end(),
+        [](const Particle& p) { return p.velocity.x != 0 || p.velocity.y != 0 || p.velocity.z != 0; });
     std::cout << "Hyperion | " << path << '\n'
-              << "Initial velocity is zero (loading cards not applied).\n"
-              << "Initial loading and termination controls are not applied. Constitutive update is not LS-DYNA validated.\n"
+              << "Particles with nonzero initial velocity: " << moving << '\n'
+              << "External loads and termination controls are not applied. Constitutive update is not LS-DYNA validated.\n"
               << "Particles: " << input.model.particles().size()
               << " | Materials: " << input.model.materials().size()
               << " | h: " << input.h << " | dt: " << input.dt

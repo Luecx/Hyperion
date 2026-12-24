@@ -46,13 +46,13 @@ Real real_value(const std::string& s) {
 // LS-DYNA fixed-width cards, comma-separated cards, and whitespace-separated
 // records. Prefer fixed widths because adjacent numbers can touch.
 template<size_t N, class Parse>
-auto read_fields(const std::string& line, const std::array<int, N>& widths, Parse parse) {
+auto read_fields(const std::string& line, const std::array<int, N>& widths, Parse parse, size_t required = N) {
     std::array<std::string, N> values{};
     if (line.find(',') == std::string::npos) {
         size_t pos = 0;
         bool complete = true;
         for (size_t i = 0; i < N; ++i) {
-            if (pos >= line.size()) { complete = false; break; }
+            if (pos >= line.size()) { complete = i >= required; break; }
             values[i] = trim(std::string_view(line).substr(pos, widths[i]));
             pos += widths[i];
         }
@@ -62,14 +62,22 @@ auto read_fields(const std::string& line, const std::array<int, N>& widths, Pars
             catch (const std::invalid_argument&) {}
             catch (const std::out_of_range&) {}
         }
+        values = {};
         std::istringstream input(line);
-        for (auto& v : values)
-            if (!(input >> v)) throw std::invalid_argument("incomplete card");
+        for (size_t i = 0; i < N; ++i) {
+            if (!(input >> values[i])) {
+                if (i < required) throw std::invalid_argument("incomplete card");
+                break;
+            }
+        }
     } else {
         std::istringstream input(line);
-        for (auto& v : values) {
-            if (!std::getline(input, v, ',')) throw std::invalid_argument("incomplete card");
-            v = trim(v);
+        for (size_t i = 0; i < N; ++i) {
+            if (!std::getline(input, values[i], ',')) {
+                if (i < required) throw std::invalid_argument("incomplete card");
+                break;
+            }
+            values[i] = trim(values[i]);
         }
     }
     return parse(values);
@@ -107,6 +115,7 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
     if (!in) throw std::runtime_error("cannot open keyword file: " + path);
 
     std::unordered_map<Id, Vec3> nodes;
+    std::unordered_map<Id, Vec3> initial_velocities;
     std::vector<Element> elements;
     std::unordered_map<Id, Part> parts;
     std::unordered_map<Id, MaterialCard> material_cards;
@@ -130,6 +139,8 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
             if (keyword == "*END") break;
             if (keyword.rfind("*INCLUDE", 0) == 0)
                 throw std::runtime_error("include files are not supported: " + path);
+            if (keyword.rfind("*INITIAL_VELOCITY", 0) == 0 && keyword != "*INITIAL_VELOCITY_NODE")
+                throw std::runtime_error("unsupported initial velocity keyword: " + keyword);
             if (keyword.rfind("*ELEMENT_", 0) == 0 && keyword != "*ELEMENT_SPH")
                 throw std::runtime_error("unsupported element keyword: " + keyword);
             continue;
@@ -141,6 +152,16 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
                     return std::make_pair(id_value(a[0]), Vec3{real_value(a[1]), real_value(a[2]), real_value(a[3])});
                 });
                 insert_unique(nodes, p.first, p.second, "duplicate node ID");
+            } else if (keyword == "*INITIAL_VELOCITY_NODE") {
+                auto p = read_fields(line, std::array<int,8>{10,10,10,10,10,10,10,10}, [](const auto& a) {
+                    const Id id = id_value(a[0]);
+                    Vec3 velocity{real_value(a[1]), real_value(a[2]), real_value(a[3])};
+                    for (size_t k = 4; k < a.size(); ++k)
+                        if (!a[k].empty() && real_value(a[k]) != 0)
+                            throw std::invalid_argument("only translational velocity in global coordinates is supported");
+                    return std::make_pair(id, velocity);
+                }, 4);
+                insert_unique(initial_velocities, p.first, p.second, "duplicate initial velocity node ID");
             } else if (keyword == "*ELEMENT_SPH") {
                 auto e = read_fields(line, std::array<int,3>{8,8,16}, [](const auto& a) {
                     return Element{id_value(a[0]), id_value(a[1]), real_value(a[2])};
@@ -276,10 +297,15 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
         const Real rho = model.materials()[material->second].density;
         volume.push_back(double(e.mass) / double(rho));
 
-        // Material-point validation stage: the deck's initial velocities
-        // and loading are intentionally not applied yet.
-        model.add_particle({node->second, Vec3{}, e.mass, material->second});
+        auto velocity = initial_velocities.find(e.node);
+        model.add_particle({node->second,
+            velocity == initial_velocities.end() ? Vec3{} : velocity->second,
+            e.mass, material->second});
     }
+
+    for (const auto& entry : initial_velocities)
+        if (used_nodes.count(entry.first) == 0)
+            throw std::runtime_error("initial velocity references a node without an SPH particle");
 
     auto middle = volume.begin() + volume.size() / 2;
     std::nth_element(volume.begin(), middle, volume.end());

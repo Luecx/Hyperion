@@ -27,12 +27,15 @@ Plastic strain, damage and spall state persist through spatial sorting and
 can be written to VTK.
 
 This is a first-order split constitutive update, not a validated reproduction
-of the LS-DYNA integrator. Initial velocities are still zero; external loads,
-bulk viscosity controls, adaptive time stepping and termination controls
+of the LS-DYNA integrator. `*INITIAL_VELOCITY_NODE` is imported by original
+node ID; only global translational velocities are supported (zero rotation
+and ICID). Other velocity keywords are rejected. Unspecified particles
+start at rest. External loads, bulk viscosity controls, adaptive time stepping
+and termination controls
 are not applied. The program reports the loading limitation on startup.
 Included decks and other element types are rejected.
 The default smoothing length is 1.3 times the cube root of the median particle volume
-(mass divided by reference density). The initial time step comes from
+(mass divided by reference density). The constant time step comes from
 `*CONTROL_TIMESTEP` if positive, otherwise 0.01 times h in the placeholder units.
 Both can be overridden on the command line. The automatic h assumes comparable particle
 sizes and a common smoothing length. Input IDs are mapped to internal particle indices.

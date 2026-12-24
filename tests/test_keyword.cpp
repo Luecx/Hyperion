@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
@@ -26,6 +27,10 @@ int main() try {
             << "*MAT_ELASTIC_TITLE\nTest material\n7,2,100,0.3\n"
             << "*CONTROL_TIMESTEP\n0.002,0.5\n"
             << "*ELEMENT_SPH\n42,1,2,0\n43 1 2 0\n"
+            << "*INITIAL_VELOCITY_NODE\n";
+        // Full fixed-width card, defined before the nodes.
+        for(int v : {42,1,-2,3,0,0,0,0}) out << std::setw(10) << v;
+        out << "\n"
             << "*NODE\n42,0,0,0\n43 1 0 0\n"
             << "*END\n";
     }
@@ -36,6 +41,10 @@ int main() try {
     require(input.model.materials()[0].density == 2, "wrong density");
     require(input.model.particles()[1].position.x == 1, "wrong position");
     require(input.model.particles()[1].mass == 2, "wrong mass");
+    auto v0=input.model.particles()[0].velocity;
+    auto v1=input.model.particles()[1].velocity;
+    require(v0.x==1 && v0.y==-2 && v0.z==3, "wrong initial velocity");
+    require(v1.x==0 && v1.y==0 && v1.z==0, "unspecified node must start at rest");
     require(std::abs(input.h - Real(1.3)) < Real(1e-6), "wrong smoothing length");
     require(std::abs(input.dt - Real(0.002)) < Real(1e-7), "wrong time step");
 
@@ -55,7 +64,8 @@ int main() try {
             << "9,2,1.2,0,0,1.5,0.2,0\n"
             << "1,0,0\n"
             << "*ELEMENT_SPH\n42,1,2\n"
-            << "*NODE\n42,0,0,0\n*END\n";
+            << "*NODE\n42,0,0,0\n"
+            << "*INITIAL_VELOCITY_NODE\n42,4,0,-1\n*END\n";
     }
     auto plastic = read_keyword(path);
     require(plastic.model.materials().size()==1,"wrong JC material count");
@@ -64,6 +74,22 @@ int main() try {
         m.strength.D1==Real(2.5) && m.strength.minimum_fracture_strain==Real(1e-6),
         "wrong JC parameters");
     require(m.eos.c==2 && m.eos.gamma0==Real(1.5),"wrong EOS association");
+    require(plastic.model.particles()[0].velocity.x==4 &&
+        plastic.model.particles()[0].velocity.z==-1,"wrong comma-separated velocity");
+
+    // Reject unsupported rotations/local coordinates, dangling and duplicate IDs.
+    for(const char* record : {"42,1,2,3,1,0,0,0", "42,1,2,3,0,0,0,2",
+                              "999,1,2,3", "42,1,2,3\n42,4,5,6"}) {
+        {
+            std::ofstream out(path);
+            out << "*PART\nSolid\n1,1,7\n*MAT_ELASTIC\n7,2,100,0.3\n"
+                << "*ELEMENT_SPH\n42,1,2\n*NODE\n42,0,0,0\n"
+                << "*INITIAL_VELOCITY_NODE\n" << record << "\n*END\n";
+        }
+        bool rejected=false;
+        try { read_keyword(path); } catch(const std::exception&) { rejected=true; }
+        require(rejected,"invalid velocity accepted");
+    }
 
     {
         std::ofstream out(path);
@@ -73,7 +99,7 @@ int main() try {
     try { read_keyword(path); } catch (const std::exception&) { rejected = true; }
     require(rejected, "missing references were accepted");
 
-    std::cout << "PASS: keyword geometry, mass, density, h/dt, Johnson-Cook/EOS, missing references\n";
+    std::cout << "PASS: keyword geometry, mass, density, h/dt, Johnson-Cook/EOS, initial velocities, missing references\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
