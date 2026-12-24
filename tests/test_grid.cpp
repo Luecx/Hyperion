@@ -1,4 +1,5 @@
 #include "kernels/kernels.hpp"
+#include "materials/models.hpp"
 #include <algorithm>
 #include <numeric>
 #include <random>
@@ -28,7 +29,14 @@ void upload_positions(Fields& f, const std::vector<Vec3>& p) {
     SPH_CUDA(cudaMemset(f.density.data(), 0, f.N * sizeof(Real)));
     SPH_CUDA(cudaMemset(f.energy.data(), 0, f.N * sizeof(Real)));
     SPH_CUDA(cudaMemset(f.stress.data(), 0, f.N * sizeof(Sym3)));
-    SPH_CUDA(cudaMemset(f.plastic_history.data(), 0, f.N * sizeof(JohnsonCookState)));
+    SPH_CUDA(cudaMemset(f.pressure.data(), 0, f.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(f.sound_speed.data(), 0, f.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(f.deviator.data(), 0, f.N * sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(f.failed.data(), 0, f.N * sizeof(Byte)));
+    // Registered model state must follow its particle through the sort.
+    f.add_state("test_state");
+    std::vector<Real> tags(ids.begin(), ids.end());
+    SPH_CUDA(cudaMemcpy(f.state("test_state"), tags.data(), f.N * sizeof(Real), cudaMemcpyHostToDevice));
     SPH_CUDA(cudaMemset(f.material.data(), 0, f.N * sizeof(Index)));
     SPH_CUDA(cudaMemset(f.error.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(f.first_failure.data(), 0, sizeof(FailureRecord)));
@@ -73,12 +81,14 @@ int main() try {
         auto pos = read(f.position);
         auto id = read(f.id);
         auto ordered = id;
+        auto tags = read(f.states.at("test_state").values);
         std::sort(ordered.begin(), ordered.end());
 
         require(offsets[0] == 0 && size_t(offsets[c]) == f.N, "grid coverage");
         for (size_t i=0; i<f.N; ++i) {
             require(ordered[i] == i, "id permutation is not bijective");
             require(dot(pos[i]-p[id[i]], pos[i]-p[id[i]]) == 0, "reordered particle mapping");
+            require(tags[i] == Real(id[i]), "registered state not reordered");
         }
         for (int i=0; i<c; ++i) {
             require(offsets[i] < offsets[i+1] && (i==0 || keys[i-1]<keys[i]), "cell ordering");
@@ -142,18 +152,16 @@ int main() try {
     SPH_CUDA(cudaMemcpy(bad.density.data(),&rho,sizeof(rho),cudaMemcpyHostToDevice));
     SPH_CUDA(cudaMemcpy(bad.velocity_grad.data(),&L,sizeof(L),cudaMemcpyHostToDevice));
     SPH_CUDA(cudaMemcpy(bad.step_active.data(),&active,sizeof(active),cudaMemcpyHostToDevice));
-    Material mat{};
-    mat.density=1;
     bad.attempted_step=123;
-    update_johnson_cook(bad,0,mat,1);
+    update_density(bad,1);
     auto failure=read(bad.first_failure)[0];
-    require(failure.stage==int(FailureStage::johnson_cook) &&
+    require(failure.stage==int(FailureStage::density) &&
         failure.reason==FailureReason::density && failure.step==123 &&
         failure.particle_id==0 && failure.has_gradient &&
-        failure.has_material_trial && failure.trial_density==0,
+        failure.has_trial_value && failure.trial_value==0,
         "incorrect first-failure snapshot");
     bad.attempted_step=124;
-    update_johnson_cook(bad,0,mat,1);
+    update_density(bad,1);
     require(read(bad.first_failure)[0].step==123,"first failure overwritten");
     // A trace row survives an invalid material update and uses the stable ID.
     SPH_CUDA(cudaMemcpy(bad.mass.data(),&rho,sizeof(rho),cudaMemcpyHostToDevice));
@@ -172,7 +180,7 @@ int main() try {
     find_trace_index(bad,0);
     compute_density_sum(bad,1);
     trace_before(bad,1,true);
-    update_johnson_cook(bad,0,mat,1);
+    update_density(bad,1);
     trace_after(bad);
     auto tr=read(bad.trace_records)[0];
     require(tr.step==124 && tr.particle==0 && tr.density_before==1 &&

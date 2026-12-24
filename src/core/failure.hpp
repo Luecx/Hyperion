@@ -1,13 +1,14 @@
 #pragma once
 
 #include "core/failure_reason.hpp"
-#include "materials/johnson_cook.hpp"
+#include "core/history.hpp"
 
 namespace sph {
 
 enum class FailureStage : int {
     none, correction, weighted_stress, momentum, kinematics,
-    elastic, johnson_cook, drift
+    // From here on the velocity gradient belongs to the current step.
+    energy, density, eos, strength, damage, stress, drift
 };
 
 // One record for the entire solver. Only the first failing thread writes it.
@@ -18,13 +19,13 @@ struct FailureRecord {
     Index particle_id, material_id;
     int sorted_index;
     Vec3 position, velocity;
-    Real density, energy;
+    Real density, energy, pressure;
     Sym3 stress;
-    JohnsonCookState history;
+    History history;
     bool has_gradient;
     Mat3 velocity_grad;
-    bool has_material_trial, has_pressure, has_trial_stress, has_trial_vector;
-    Real trial_density, trial_energy, trial_pressure;
+    bool has_trial_value, has_trial_stress, has_trial_vector;
+    Real trial_value; // the scalar computed by the failing kernel
     Sym3 trial_stress;
     Vec3 trial_vector;
 };
@@ -36,9 +37,10 @@ struct FailureView {
     uint64_t step;
     const Index *id, *material;
     const Vec3 *position, *velocity;
-    const Real *density, *energy;
+    const Real *density, *energy, *pressure;
     const Sym3* stress;
-    const JohnsonCookState* history;
+    const Real *plastic_strain, *damage; // null if no model registered them
+    const unsigned char* failed;
     const Mat3* velocity_grad;
 };
 
@@ -58,28 +60,28 @@ __device__ inline FailureRecord* capture_failure(
     r.velocity = v.velocity[i];
     r.density = v.density[i];
     r.energy = v.energy[i];
+    r.pressure = v.pressure[i];
     r.stress = v.stress[i];
-    r.history = v.history[i];
-    // Before material integration the gradient may belong to a previous step.
-    r.has_gradient = stage == FailureStage::elastic ||
-        stage == FailureStage::johnson_cook || stage == FailureStage::drift;
+    r.history = read_history(v.plastic_strain,v.damage,v.failed,i);
+    r.has_gradient = int(stage) > int(FailureStage::kinematics);
     if (r.has_gradient) r.velocity_grad = v.velocity_grad[i];
     return &r;
 }
 
-__device__ inline void capture_material_failure(
-    FailureView v, int i, FailureStage stage, FailureReason reason, int flag,
-    Real rho, Real energy, bool has_pressure = false, Real pressure = 0,
-    bool has_stress = false, Sym3 stress = {}) {
+__device__ inline void capture_scalar_failure(
+    FailureView v, int i, FailureStage stage, FailureReason reason, int flag, Real trial) {
     auto* r = capture_failure(v,i,stage,reason,flag);
     if (!r) return;
-    r->has_material_trial = true;
-    r->trial_density = rho;
-    r->trial_energy = energy;
-    r->has_pressure = has_pressure;
-    r->trial_pressure = pressure;
-    r->has_trial_stress = has_stress;
-    r->trial_stress = stress;
+    r->has_trial_value = true;
+    r->trial_value = trial;
+}
+
+__device__ inline void capture_stress_failure(
+    FailureView v, int i, FailureStage stage, FailureReason reason, int flag, Sym3 trial) {
+    auto* r = capture_failure(v,i,stage,reason,flag);
+    if (!r) return;
+    r->has_trial_stress = true;
+    r->trial_stress = trial;
 }
 
 __device__ inline void capture_vector_failure(

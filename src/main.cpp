@@ -12,7 +12,7 @@ int main(int argc, char** argv) try {
     using Clock = std::chrono::steady_clock;
 
     if (argc < 2 || std::string(argv[1]) == "--help") {
-        std::cout << "Usage: hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk] [--frames N]\n";
+        std::cout << "Usage: hyperion input.k [--steps N] [--h H] [--dt DT] [--alpha A] [--beta B] [--output FILE.vtk] [--frames N]\n";
         return argc < 2 ? 1 : 0;
     }
 
@@ -20,6 +20,7 @@ int main(int argc, char** argv) try {
     int steps = 100;
     int frames = 0;
     Real h = 0, dt = 0;
+    Viscosity viscosity;
     std::string output;
 
     for (int i = 2; i < argc; ++i) {
@@ -35,10 +36,15 @@ int main(int argc, char** argv) try {
             if (end != value.size() || frames <= 0) throw std::invalid_argument("invalid frame count");
         } else if (option == "--h" || option == "--dt") {
             Real v = Real(std::stod(value, &end));
-            if (end != value.size() || !finite(v) || v <= 0)
+            if (end != value.size() || !sph::finite(v) || v <= 0)
                 throw std::invalid_argument("invalid value for " + option);
             if (option == "--h") h = v;
             else dt = v;
+        } else if (option == "--alpha" || option == "--beta") {
+            Real v = Real(std::stod(value, &end));
+            if (end != value.size() || !sph::finite(v) || v < 0)
+                throw std::invalid_argument("invalid value for " + option);
+            (option == "--alpha" ? viscosity.alpha : viscosity.beta) = v;
         } else if (option == "--output") {
             output = value;
         } else {
@@ -65,7 +71,7 @@ int main(int argc, char** argv) try {
               << " | Steps: " << steps << " | VTK frames: " << frames << '\n'
               << "Read [s]: " << std::chrono::duration<double>(loaded-start).count() << std::endl;
 
-    Solver solver(input.model, {input.h, input.dt});
+    Solver solver(input.model, {input.h, input.dt, {}, viscosity});
     auto initialized = Clock::now();
     double stepping_seconds = 0, output_seconds = 0;
     int completed = 0;

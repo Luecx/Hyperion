@@ -1,5 +1,5 @@
 #include "io/vtk_binary.hpp"
-#include "materials/johnson_cook.hpp"
+#include "core/history.hpp"
 #include <sstream>
 #include <vector>
 #include <iostream>
@@ -11,7 +11,7 @@ struct ParticleOutput {
     Real mass, rho, energy;
     Sym3 stress;
     Index id, material;
-    JohnsonCookState plastic_history;
+    History history;
 };
 
 void require(bool ok, const char* message) {
@@ -21,7 +21,7 @@ void require(bool ok, const char* message) {
 int main() try {
     std::ostringstream stream(std::ios::binary);
     ParticleOutput p{{1,2,3},{-1,0,2},4,5,6,{1,2,3,4,5,6},0x01020304,7,{}};
-    write_vtk_binary(stream, std::vector<ParticleOutput>{p});
+    write_vtk_binary(stream, std::vector<ParticleOutput>{p}, {{"porosity",{Real(0.5)}}});
     const std::string data = stream.str();
     size_t pos = 0;
     auto header = [&](const std::string& str) {
@@ -58,6 +58,7 @@ int main() try {
     scalar_header("plastic_strain",t); real(0);
     scalar_header("damage",t); real(0);
     scalar_header("spalled","int"); u32(0);
+    scalar_header("porosity",t); real(Real(0.5));
     header("\nTENSORS stress "+t+"\n");
     for (Real x : {1,4,5,4,2,6,5,6,3}) real(x);
     header("\n"); require(pos==data.size(),"unexpected trailing data");

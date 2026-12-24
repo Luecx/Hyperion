@@ -6,6 +6,9 @@
 #include <cstring>
 #include <ostream>
 #include <type_traits>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace sph {
 
@@ -36,9 +39,11 @@ public:
 };
 
 
+using VtkScalars = std::vector<std::pair<std::string, std::vector<Real>>>;
+
 // Separate formatting from GPU downloads so the exact file layout is CPU-testable.
 template<class Particles>
-void write_vtk_binary(std::ostream& out, const Particles& particles) {
+void write_vtk_binary(std::ostream& out, const Particles& particles, const VtkScalars& extra = {}) {
     if (particles.size() > size_t(INT32_MAX)/2)
         throw std::length_error("legacy VTK connectivity exceeds 32-bit limit");
     VtkBinaryWriter binary(out);
@@ -70,9 +75,15 @@ void write_vtk_binary(std::ostream& out, const Particles& particles) {
     scalar("internal_energy", type, [](const auto& p){return p.energy;});
     scalar("particle_id", "unsigned_int", [](const auto& p){return p.id;});
     scalar("material_id", "unsigned_int", [](const auto& p){return p.material;});
-    scalar("plastic_strain", type, [](const auto& p){return p.plastic_history.plastic_strain;});
-    scalar("damage", type, [](const auto& p){return p.plastic_history.damage;});
-    scalar("spalled", "int", [](const auto& p){return int32_t(p.plastic_history.spalled);});
+    scalar("plastic_strain", type, [](const auto& p){return p.history.plastic_strain;});
+    scalar("damage", type, [](const auto& p){return p.history.damage;});
+    scalar("spalled", "int", [](const auto& p){return int32_t(p.history.spalled);});
+    for (const auto& [name, values] : extra) {
+        if (values.size() != particles.size()) throw std::invalid_argument("VTK scalar size mismatch");
+        out << "SCALARS " << name << ' ' << type << " 1\nLOOKUP_TABLE default\n";
+        for (Real value : values) binary.scalar(value);
+        binary.end_block();
+    }
     out << "TENSORS stress " << type << '\n';
     for (const auto& p : particles)
         for (int i=0; i<3; ++i)

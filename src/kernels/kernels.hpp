@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/fields.hpp"
-#include "model.hpp"
+#include "core/viscosity.hpp"
 
 namespace sph {
 
@@ -20,10 +20,18 @@ void store_reference_positions(Fields& f);
 
 void compute_correction(Fields& f, Real h, bool enabled, bool cache_gradients, bool profile);
 void compute_weighted_stress(Fields& f);
-void update_momentum(Fields& f, Real h, Real dt, bool cache_gradients);
+
+// Pair interactions: momentum resets acceleration and energy_rate, others add.
+void compute_momentum(Fields& f, Real h, bool cache_gradients);
+void add_viscosity(Fields& f, const Viscosity& viscosity, Real h, bool cache_gradients);
+void update_velocity(Fields& f, Real dt);
+
 void compute_kinematics(Fields& f, Real h, bool cache_gradients);
-void update_material(Fields& f, Index id, ElasticMaterial m, Real dt);
-void update_johnson_cook(Fields& f, Index id, Material m, Real dt);
+
+// Material-independent state updates around the material pipeline.
+void update_energy(Fields& f, Real dt);  // uses stress and density of the previous step
+void update_density(Fields& f, Real dt);
+void assemble_stress(Fields& f);
 void update_positions(Fields& f, Real dt, Real width, Vec3 origin, Real skin);
 
 // Optional debug tracing, disabled in normal runs.

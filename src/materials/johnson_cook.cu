@@ -1,59 +1,39 @@
 #include "kernels/kernels.hpp"
-#include "core/density.hpp"
+#include "materials/models.hpp"
 
 namespace sph {
 
-__global__ void update_johnson_cook_kernel(
-    int n, const Index* material, Index id, Material m,
-    const Mat3* velocity_grad, Real* density, Real* energy, Sym3* stress,
-    JohnsonCookState* history, Real dt, const int* step_active, FailureView failure) {
-    int i = int(blockIdx.x)*blockDim.x+threadIdx.x;
-    if (i>=n || !*step_active || material[i]!=id) return;
+__global__ void johnson_cook_kernel(
+    int n, const Index* material, const ModelRow<JohnsonCook>* table,
+    const Mat3* velocity_grad, const Real* energy, const Byte* failed, Sym3* deviator,
+    Real* plastic_strain, Real* plastic_increment, Real dt, const int* step_active, FailureView failure) {
+    int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= n || !*step_active) return;
+    const auto& row = table[material[i]];
+    if (!row.active) return;
 
-    const Mat3 L = velocity_grad[i];
-    const Real rho = density[i];
-    if (!finite(rho) || rho<=0) {
-        capture_failure(failure,i,FailureStage::johnson_cook,FailureReason::density,invalid_state);
+    if (failed[i]) {
+        deviator[i] = Sym3{};
+        plastic_increment[i] = 0;
         return;
     }
-
-    const Real next_rho = integrate_density(rho,L,dt);
-    const Real next_energy = energy[i]+dt*stress_power(stress[i],L)/rho;
-    Real pressure = 0;
+    Sym3 s = deviator[i];
+    Real strain = plastic_strain[i], increment = 0;
     FailureReason reason = FailureReason::none;
-    if (!gruneisen_pressure(m.eos,m.density,next_rho,next_energy,pressure,&reason)) {
-        capture_material_failure(failure,i,FailureStage::johnson_cook,reason,invalid_state,
-            next_rho,next_energy,reason == FailureReason::eos_pressure,pressure);
+    if (!johnson_cook_update(row.model,velocity_grad[i],dt,energy[i],s,strain,increment,&reason)) {
+        capture_stress_failure(failure,i,FailureStage::strength,reason,invalid_state,s);
         return;
     }
-
-    JohnsonCookState next = history[i];
-    Sym3 s{};
-    if (!johnson_cook_update(m.strength,L,dt,pressure,next_energy,stress[i],next,s,&reason)) {
-        capture_material_failure(failure,i,FailureStage::johnson_cook,reason,invalid_state,
-            next_rho,next_energy,true,pressure);
-        return;
-    }
-    if (next.spalled && pressure<0) pressure=0;
-    s.xx-=pressure;
-    s.yy-=pressure;
-    s.zz-=pressure;
-    if (!finite(s)) {
-        capture_material_failure(failure,i,FailureStage::johnson_cook,FailureReason::stress,invalid_state,
-            next_rho,next_energy,true,pressure,true,s);
-        return;
-    }
-
-    density[i]=next_rho;
-    energy[i]=next_energy;
-    stress[i]=s;
-    history[i]=next;
+    deviator[i] = s;
+    plastic_strain[i] = strain;
+    plastic_increment[i] = increment;
 }
 
-void update_johnson_cook(Fields& f, Index id, Material m, Real dt) {
-    update_johnson_cook_kernel<<<blocks(int(f.N)),threads>>>(
-        int(f.N),f.material.data(),id,m,f.velocity_grad.data(),f.density.data(),f.energy.data(),
-        f.stress.data(),f.plastic_history.data(),dt,f.step_active.data(),failure_view(f));
+void launch(Fields& f, const ModelRow<JohnsonCook>* table, Real dt) {
+    johnson_cook_kernel<<<blocks(int(f.N)), threads>>>(
+        int(f.N), f.material.data(), table,
+        f.velocity_grad.data(), f.energy.data(), f.failed.data(), f.deviator.data(),
+        f.state(plastic_strain_state), f.plastic_increment.data(), dt, f.step_active.data(), failure_view(f));
     SPH_CUDA(cudaGetLastError());
 }
 

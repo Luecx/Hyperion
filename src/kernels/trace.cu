@@ -20,7 +20,7 @@ __global__ void trace_before_kernel(
     const int* index, const int* active, const int* accepted, TraceRecord* records,
     uint64_t step, const Index* ids, const Index* material,
     const Vec3* x, const Vec3* v, const Real* mass, const Real* rho, const Real* rho_sum, const Real* energy,
-    const Sym3* stress, const JohnsonCookState* history, const Sym3* correction,
+    const Sym3* stress, const Real* plastic_strain, const Real* damage, const Byte* failed, const Sym3* correction,
     const Mat3* L, const Offset* offsets, const int* neighbors, Real h, bool renormalize) {
     if (!*active || *index<0) return;
     const int i=*index;
@@ -28,7 +28,7 @@ __global__ void trace_before_kernel(
     r.step=step; r.particle=ids[i]; r.material=material[i]; r.sorted_index=i;
     r.x=x[i]; r.v=v[i]; r.density_before=rho[i]; r.energy_before=energy[i];
     r.density_sum=rho_sum[i]; r.density_self=mass[i]*kernel(Real(0),h);
-    r.stress_before=stress[i]; r.history_before=history[i];
+    r.stress_before=stress[i]; r.history_before=read_history(plastic_strain,damage,failed,i);
     r.correction=correction[i]; r.gradient=L[i];
     r.correction_enabled=renormalize;
     r.buffered_neighbors=offsets[i+1]-offsets[i];
@@ -53,25 +53,25 @@ void trace_before(Fields& f, Real h, bool renormalize) {
     trace_before_kernel<<<1,1>>>(f.trace_index.data(),f.step_active.data(),f.accepted_steps.data(),
         f.trace_records.data(),f.attempted_step,f.id.data(),f.material.data(),f.position.data(),
         f.velocity.data(),f.mass.data(),f.density.data(),f.density_sum.data(),f.energy.data(),f.stress.data(),
-        f.plastic_history.data(),f.correction.data(),f.velocity_grad.data(),
+        f.state(plastic_strain_state),f.state(damage_state),f.failed.data(),f.correction.data(),f.velocity_grad.data(),
         f.neighbor_offsets.data(),f.neighbors.data(),h,renormalize);
     SPH_CUDA(cudaGetLastError());
 }
 
 __global__ void trace_after_kernel(
     const int* index, const int* active, const int* accepted, const int* error, TraceRecord* records,
-    const Real* rho, const Real* energy, const Sym3* stress, const JohnsonCookState* history) {
+    const Real* rho, const Real* energy, const Sym3* stress, const Real* plastic_strain, const Real* damage, const Byte* failed) {
     if (!*active || *index<0) return;
     const int i=*index;
     auto& r=records[*accepted-1];
     r.density_after=rho[i]; r.energy_after=energy[i];
-    r.stress_after=stress[i]; r.history_after=history[i]; r.error_flags=*error;
+    r.stress_after=stress[i]; r.history_after=read_history(plastic_strain,damage,failed,i); r.error_flags=*error;
 }
 
 void trace_after(Fields& f) {
     trace_after_kernel<<<1,1>>>(f.trace_index.data(),f.step_active.data(),f.accepted_steps.data(),
         f.error.data(),f.trace_records.data(),f.density.data(),f.energy.data(),
-        f.stress.data(),f.plastic_history.data());
+        f.stress.data(),f.state(plastic_strain_state),f.state(damage_state),f.failed.data());
     SPH_CUDA(cudaGetLastError());
 }
 
