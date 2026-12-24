@@ -156,6 +156,8 @@ int main() try {
     update_johnson_cook(bad,0,mat,1);
     require(read(bad.first_failure)[0].step==123,"first failure overwritten");
     // A trace row survives an invalid material update and uses the stable ID.
+    SPH_CUDA(cudaMemcpy(bad.mass.data(),&rho,sizeof(rho),cudaMemcpyHostToDevice));
+    bad.density_sum.resize_discard(1);
     bad.trace_index.resize_discard(1);
     bad.trace_records.resize_discard(1);
     SPH_CUDA(cudaMemset(bad.neighbor_offsets.data(),0,2*sizeof(Offset)));
@@ -164,14 +166,44 @@ int main() try {
     SPH_CUDA(cudaMemset(bad.first_failure.data(),0,sizeof(FailureRecord)));
     SPH_CUDA(cudaMemcpy(bad.accepted_steps.data(),&active,sizeof(active),cudaMemcpyHostToDevice));
     find_trace_index(bad,0);
+    compute_density_sum(bad,1);
     trace_before(bad,1,true);
     update_johnson_cook(bad,0,mat,1);
     trace_after(bad);
     auto tr=read(bad.trace_records)[0];
     require(tr.step==124 && tr.particle==0 && tr.density_before==1 &&
-        tr.density_after==1 && tr.correction_fallback && tr.active_neighbors==0 &&
+        tr.density_after==1 && tr.density_sum==kernel(0,1) && tr.density_self==kernel(0,1) && tr.correction_fallback && tr.active_neighbors==0 &&
         tr.error_flags==invalid_state && trace(tr.gradient)==2,
         "incorrect trace record on material failure");
+    // Density diagnostic against a brute-force mass sum. Deliberately include
+    // extra buffered entries outside 2h, coincident particles, unequal masses,
+    // and an isolated particle. The self term must be included exactly once.
+    std::vector<Vec3> dp={{0,0,0},{1,0,0},{Real(2.1),0,0},{0,0,0},{20,0,0}};
+    std::vector<Real> dm={2,3,5,7,11};
+    Fields ds(dp.size());
+    upload_positions(ds,dp);
+    SPH_CUDA(cudaMemcpy(ds.mass.data(),dm.data(),dm.size()*sizeof(Real),cudaMemcpyHostToDevice));
+    SPH_CUDA(cudaMemcpy(ds.step_active.data(),&active,sizeof(active),cudaMemcpyHostToDevice));
+    ds.density_sum.resize_discard(ds.N);
+    std::vector<Offset> dr(ds.N+1);
+    std::vector<int> dn;
+    for (size_t i=0;i<ds.N;++i) {
+        for(size_t j=0;j<ds.N;++j)
+            if(i!=j && dot(dp[i]-dp[j],dp[i]-dp[j])<Real(9)) dn.push_back(int(j));
+        dr[i+1]=dn.size();
+    }
+    ds.resize_neighbors(dn.size(),false);
+    SPH_CUDA(cudaMemcpy(ds.neighbor_offsets.data(),dr.data(),dr.size()*sizeof(Offset),cudaMemcpyHostToDevice));
+    SPH_CUDA(cudaMemcpy(ds.neighbors.data(),dn.data(),dn.size()*sizeof(int),cudaMemcpyHostToDevice));
+    compute_density_sum(ds,1);
+    auto actual_density=read(ds.density_sum);
+    for(size_t i=0;i<ds.N;++i) {
+        Real expected=0;
+        for(size_t j=0;j<ds.N;++j)
+            expected+=dm[j]*kernel(std::sqrt(dot(dp[i]-dp[j],dp[i]-dp[j])),Real(1));
+        require(std::abs(actual_density[i]-expected)<Real(1e-5),"density sum differs from brute force");
+    }
+    require(actual_density.back()==dm.back()*kernel(0,1),"isolated particle self density");
     std::cout << "PASS: sparse grid, CSR vs brute force, permutation, moving and invalid coordinates\n";
     return 0;
 } catch(const std::exception& e) {

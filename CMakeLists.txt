@@ -52,6 +52,7 @@ if(SPH_ENABLE_CUDA)
         src/kernels/kinematics.cu
         src/kernels/integration.cu
         src/kernels/trace.cu
+        src/kernels/density.cu
         src/materials/elastic.cu
         src/materials/johnson_cook.cu
         src/io/vtk.cpp)

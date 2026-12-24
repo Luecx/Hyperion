@@ -46,6 +46,7 @@ struct Fields {
     Field<Index>  id_sort         {N};
 
     // Kinematics / interaction state, overwritten each physical step
+    Field<Real>   density_sum     {0}; // optional, overwritten at pre-drift geometry
     Field<Mat3>   velocity_grad   {N};
     Field<Sym3>   correction      {N};
     Field<Mat3>   weighted_stress {N};

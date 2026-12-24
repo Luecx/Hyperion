@@ -78,7 +78,10 @@ void Solver::iteration(bool profile) {
 
     compute_kinematics(fields_, config_.h, cache_gradients_);
     mark(P::kinematics_end);
-    if (trace_particle_ >= 0) trace_before(fields_,config_.h,renormalize_);
+    if (trace_particle_ >= 0) {
+        compute_density_sum(fields_,config_.h);
+        trace_before(fields_,config_.h,renormalize_);
+    }
 
     for (size_t i = 0; i < materials_.size(); ++i) {
         const auto& m = materials_[i];
@@ -116,6 +119,7 @@ Solver::Solver(const Model& model, Config config)
         trace_file_.open(path && *path ? path : "particle_trace.csv");
         if (!trace_file_) throw std::runtime_error("could not open trace CSV");
         trace_csv_header(trace_file_);
+        fields_.density_sum.resize_discard(fields_.N);
         fields_.trace_index.resize_discard(1);
         fields_.trace_records.resize_discard(dispatch_limit_);
         trace_host_.resize(dispatch_limit_);

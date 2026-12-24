@@ -19,7 +19,7 @@ void find_trace_index(Fields& f, Index target) {
 __global__ void trace_before_kernel(
     const int* index, const int* active, const int* accepted, TraceRecord* records,
     uint64_t step, const Index* ids, const Index* material,
-    const Vec3* x, const Vec3* v, const Real* mass, const Real* rho, const Real* energy,
+    const Vec3* x, const Vec3* v, const Real* mass, const Real* rho, const Real* rho_sum, const Real* energy,
     const Sym3* stress, const JohnsonCookState* history, const Sym3* correction,
     const Mat3* L, const Offset* offsets, const int* neighbors, Real h, bool renormalize) {
     if (!*active || *index<0) return;
@@ -27,6 +27,7 @@ __global__ void trace_before_kernel(
     TraceRecord r{};
     r.step=step; r.particle=ids[i]; r.material=material[i]; r.sorted_index=i;
     r.x=x[i]; r.v=v[i]; r.density_before=rho[i]; r.energy_before=energy[i];
+    r.density_sum=rho_sum[i]; r.density_self=mass[i]*kernel(Real(0),h);
     r.stress_before=stress[i]; r.history_before=history[i];
     r.correction=correction[i]; r.gradient=L[i];
     r.correction_enabled=renormalize;
@@ -48,9 +49,10 @@ __global__ void trace_before_kernel(
 }
 
 void trace_before(Fields& f, Real h, bool renormalize) {
+    if (f.density_sum.size()!=f.N) throw std::invalid_argument("trace requires density_sum");
     trace_before_kernel<<<1,1>>>(f.trace_index.data(),f.step_active.data(),f.accepted_steps.data(),
         f.trace_records.data(),f.attempted_step,f.id.data(),f.material.data(),f.position.data(),
-        f.velocity.data(),f.mass.data(),f.density.data(),f.energy.data(),f.stress.data(),
+        f.velocity.data(),f.mass.data(),f.density.data(),f.density_sum.data(),f.energy.data(),f.stress.data(),
         f.plastic_history.data(),f.correction.data(),f.velocity_grad.data(),
         f.neighbor_offsets.data(),f.neighbors.data(),h,renormalize);
     SPH_CUDA(cudaGetLastError());

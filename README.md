@@ -140,3 +140,14 @@ are allocated only when enabled, and copied/written at existing dispatch
 boundaries before errors are reported. CSV output and the additional
 debug kernels affect timings; do not compare trace-enabled timings to
 normal benchmarks. Existing CSV files are overwritten.
+
+With particle tracing enabled, a separate diagnostic GPU field `density_sum`
+is recomputed from all masses at the pre-drift geometry:
+`rho_sum[i] = m[i]*W(0,h) + sum_j m[j]*W(x[i]-x[j],h)`.
+Only neighbors in the physical support 2h contribute, not the skin.
+The CSV columns `density_sum` and `density_self` report the sum and the
+self term respectively. Compare `density_sum` to `density_before`, since
+both refer to the same positions. The sum is uncorrected; it may differ
+from material reference density at surfaces and interfaces and is not
+used for pressure, forces, or material integration. Normal runs allocate
+no density-sum field and launch no density-sum kernel.

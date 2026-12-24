@@ -13,7 +13,8 @@ struct TraceRecord {
     bool correction_enabled{}, correction_fallback{};
     int error_flags{};
     Vec3 x{}, v{};
-    Real density_before{}, density_after{}, energy_before{}, energy_after{};
+    Real density_before{}, density_after{}, density_sum{}, density_self{};
+    Real energy_before{}, energy_after{};
     Sym3 stress_before{}, stress_after{}, moment{}, correction{};
     Mat3 gradient{}, raw_gradient{};
     JohnsonCookState history_before{}, history_after{};
