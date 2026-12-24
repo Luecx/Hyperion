@@ -1,0 +1,137 @@
+#include "kernels/kernels.hpp"
+#include <algorithm>
+#include <numeric>
+#include <random>
+#include <iostream>
+
+using namespace sph;
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+template<class T>
+std::vector<T> read(const Field<T>& field) {
+    std::vector<T> values(field.size());
+    if (!values.empty())
+        SPH_CUDA(cudaMemcpy(values.data(), field.data(), values.size() * sizeof(T), cudaMemcpyDeviceToHost));
+    return values;
+}
+
+void upload_positions(Fields& f, const std::vector<Vec3>& p) {
+    std::vector<Index> ids(f.N);
+    std::iota(ids.begin(), ids.end(), Index(0));
+    SPH_CUDA(cudaMemcpy(f.position.data(), p.data(), f.N * sizeof(Vec3), cudaMemcpyHostToDevice));
+    SPH_CUDA(cudaMemcpy(f.id.data(), ids.data(), f.N * sizeof(Index), cudaMemcpyHostToDevice));
+    SPH_CUDA(cudaMemset(f.velocity.data(), 0, f.N * sizeof(Vec3)));
+    SPH_CUDA(cudaMemset(f.mass.data(), 0, f.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(f.density.data(), 0, f.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(f.energy.data(), 0, f.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(f.stress.data(), 0, f.N * sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(f.material.data(), 0, f.N * sizeof(Index)));
+    SPH_CUDA(cudaMemset(f.error.data(), 0, sizeof(int)));
+}
+
+int main() try {
+    int devices = 0;
+    if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) {
+        std::cout << "SKIP: no CUDA device\n";
+        return 77;
+    }
+
+    std::vector<Vec3> p = {{0,0,0}, {-1,0,0}, {1,0,0}, {-0.001f,0,0}, {0.999f,0,0}, {0,0,0},
+        {Real(cell_bias-1),0,0}, {Real(-cell_bias),0,0}};
+    std::mt19937 rng(123);
+    std::uniform_real_distribution<Real> random(-3,3);
+    for (int i=0; i<250; ++i)
+        p.push_back({random(rng) + Real(1000*(i%2)), random(rng), random(rng)});
+
+    Fields f(p.size());
+    f.temporary.resize_discard(std::max({sorting_workspace(f), grid_workspace(f), neighbors_workspace(f)}));
+    constexpr Real radius = 1;
+
+    for (int pass=0; pass<3; ++pass) {
+        if (pass) for (size_t i=8; i<p.size(); ++i)
+            p[i].x += Real(0.43)*(int(i%3)-1);
+
+        upload_positions(f, p);
+        compute_keys(f, radius, {});
+        sort_particles(f);
+        build_grid(f, radius, {});
+        count_neighbors(f, radius);
+        scan_neighbor_counts(f, true);
+        build_neighbors(f, radius);
+        store_reference_positions(f);
+        SPH_CUDA(cudaDeviceSynchronize());
+
+        require(read(f.error)[0] == 0, "unexpected grid error");
+        const int c = read(f.cell_count)[0];
+        auto keys = read(f.cell_keys);
+        auto offsets = read(f.cell_offsets);
+        auto pos = read(f.position);
+        auto id = read(f.id);
+        auto ordered = id;
+        std::sort(ordered.begin(), ordered.end());
+
+        require(offsets[0] == 0 && size_t(offsets[c]) == f.N, "grid coverage");
+        for (size_t i=0; i<f.N; ++i) {
+            require(ordered[i] == i, "id permutation is not bijective");
+            require(dot(pos[i]-p[id[i]], pos[i]-p[id[i]]) == 0, "reordered particle mapping");
+        }
+        for (int i=0; i<c; ++i) {
+            require(offsets[i] < offsets[i+1] && (i==0 || keys[i-1]<keys[i]), "cell ordering");
+            for (int j=offsets[i]; j<offsets[i+1]; ++j) {
+                CellCoord coord{};
+                require(cell_coordinate(pos[j], {}, radius, coord) && morton(coord)==keys[i], "cell key mismatch");
+            }
+        }
+
+        auto row = read(f.neighbor_offsets);
+        auto neighbors = read(f.neighbors);
+        require(row[0] == 0 && row.back() == neighbors.size(), "CSR coverage");
+        require(f.kernel_gradients.size() == neighbors.size(), "gradient cache size");
+        for (size_t i=0; i<f.N; ++i) {
+            require(row[i] <= row[i+1] && row[i+1] <= neighbors.size(), "CSR offsets");
+            std::vector<int> expected;
+            for (size_t j=0; j<f.N; ++j) {
+                Vec3 d = pos[i]-pos[j];
+                if (i!=j && dot(d,d)<radius*radius) expected.push_back(int(j));
+            }
+            std::vector<int> actual(neighbors.begin()+row[i], neighbors.begin()+row[i+1]);
+            std::sort(actual.begin(), actual.end());
+            require(actual == expected, "missing or duplicate CSR neighbor");
+        }
+    }
+
+    // Invalid coordinate is detected and excluded from cell and CSR ranges.
+    p[0].x = Real(cell_bias);
+    upload_positions(f, p);
+    compute_keys(f, radius, {});
+    sort_particles(f);
+    build_grid(f, radius, {});
+    count_neighbors(f, radius);
+    scan_neighbor_counts(f, false);
+    build_neighbors(f, radius);
+    SPH_CUDA(cudaDeviceSynchronize());
+    require(read(f.error)[0]&invalid_coordinate, "invalid position not flagged");
+    require(read(f.cell_offsets)[read(f.cell_count)[0]]==int(f.N)-1, "invalid point included");
+    auto row = read(f.neighbor_offsets);
+    require(row[f.N]==row[f.N-1], "invalid particle has neighbors");
+    // Buffer growth and shrink: preserve values for ordinary resize, and
+    // retain allocation for discard-resize within existing capacity.
+    Field<int> buffer(1);
+    int value=17;
+    SPH_CUDA(cudaMemcpy(buffer.data(), &value, sizeof(int), cudaMemcpyHostToDevice));
+    buffer.resize(20);
+    require(read(buffer)[0]==17, "resize did not preserve data");
+    int* address=buffer.data();
+    buffer.resize_discard(2);
+    require(buffer.data()==address && buffer.capacity()>=20 && buffer.size()==2, "scratch capacity not reused");
+    buffer.resize_discard(15);
+    require(buffer.data()==address && buffer.size()==15, "scratch regrowth within capacity");
+    std::cout << "PASS: sparse grid, CSR vs brute force, permutation, moving and invalid coordinates\n";
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

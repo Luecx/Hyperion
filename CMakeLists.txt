@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.24)
+project(Hyperion LANGUAGES CXX)
+
+option(SPH_ENABLE_CUDA "Build CUDA solver and GPU tests" ON)
+option(SPH_DOUBLE "Use double precision" OFF)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED YES)
+enable_testing()
+
+add_library(sph_headers INTERFACE)
+target_include_directories(sph_headers INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(SPH_DOUBLE)
+    target_compile_definitions(sph_headers INTERFACE SPH_DOUBLE=1)
+endif()
+
+add_executable(test_math tests/test_math.cpp)
+target_link_libraries(test_math PRIVATE sph_headers)
+add_test(NAME math COMMAND test_math)
+
+if(SPH_ENABLE_CUDA)
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+
+    add_library(sph STATIC
+        src/solver/solver.cu
+        src/solver/dispatch.cu
+        src/solver/profiling.cpp
+        src/kernels/sorting.cu
+        src/kernels/grid.cu
+        src/kernels/neighbors.cu
+        src/kernels/correction.cu
+        src/kernels/momentum.cu
+        src/kernels/kinematics.cu
+        src/kernels/integration.cu
+        src/materials/elastic.cu
+        src/io/vtk.cpp)
+    target_link_libraries(sph PUBLIC sph_headers CUDA::cudart)
+    set_target_properties(sph PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED YES)
+
+    add_executable(sph_demo src/main.cpp)
+    target_link_libraries(sph_demo PRIVATE sph)
+
+    add_executable(test_grid tests/test_grid.cpp)
+    target_link_libraries(test_grid PRIVATE sph)
+    add_test(NAME grid COMMAND test_grid)
+
+    add_executable(test_simulation tests/test_simulation.cpp)
+    target_link_libraries(test_simulation PRIVATE sph)
+    add_test(NAME simulation COMMAND test_simulation)
+
+    set_tests_properties(grid simulation PROPERTIES SKIP_RETURN_CODE 77)
+endif()
