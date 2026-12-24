@@ -2,6 +2,8 @@
 
 #include "model.hpp"
 #include "core/fields.hpp"
+#include "core/viscosity.hpp"
+#include "materials/pipeline.hpp"
 #include "solver/profiling.hpp"
 #include <string>
 #include <fstream>
@@ -12,6 +14,7 @@ struct Config {
     Real h;
     Real dt;
     Vec3 grid_origin{};
+    Viscosity viscosity{};
 };
 
 struct ResultParticle {
@@ -19,13 +22,14 @@ struct ResultParticle {
     Real mass, rho, energy;
     Sym3 stress;
     Index id, material;
-    JohnsonCookState plastic_history{};
+    History history{};
 };
 
 class Solver {
     Config config_;
     std::vector<Material> materials_;
     Fields fields_;
+    MaterialPipeline pipeline_;
     const bool reuse_;
     const bool cache_gradients_;
     const bool renormalize_;

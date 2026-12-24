@@ -56,25 +56,6 @@ SPH_HD inline void outer_add(Mat3& a,Vec3 u,Vec3 v,Real scale) {
 SPH_HD inline Real stress_power(Sym3 stress,const Mat3& l) {
     Real r=0; for(int i=0;i<3;++i) for(int j=0;j<3;++j) r+=stress.at(i,j)*l.a[i][j]; return r;
 }
-// Hypoelastic isotropic material, Jaumann objective stress rate.
-SPH_HD inline Sym3 elastic_update(Sym3 s,const Mat3& l,Real E,Real nu,Real dt) {
-    const Real G=E/(2*(1+nu)), lambda=E*nu/((1+nu)*(1-2*nu));
-    const Real volumetric=lambda*trace(l);
-    Mat3 next{};
-    for(int i=0;i<3;++i) for(int j=0;j<3;++j) {
-        Real rate=G*(l.a[i][j]+l.a[j][i])+(i==j?volumetric:Real(0));
-        for(int k=0;k<3;++k) {
-            Real wik=Real(0.5)*(l.a[i][k]-l.a[k][i]);
-            Real wkj=Real(0.5)*(l.a[k][j]-l.a[j][k]);
-            rate+=wik*s.at(k,j)-s.at(i,k)*wkj;
-        }
-        next.a[i][j]=s.at(i,j)+dt*rate;
-    }
-    return {next.a[0][0],next.a[1][1],next.a[2][2],
-            (next.a[0][1]+next.a[1][0])*Real(0.5),
-            (next.a[0][2]+next.a[2][0])*Real(0.5),
-            (next.a[1][2]+next.a[2][1])*Real(0.5)};
-}
 // Three-dimensional cubic B-spline, support radius 2h, derivative wrt x_i.
 SPH_HD inline Real kernel(Real r,Real h) {
     Real q=r/h; if(q>=2) return 0;

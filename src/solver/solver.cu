@@ -10,7 +10,8 @@ namespace sph {
 namespace {
 
 Config validate_config(Config c) {
-    if (!finite(c.h) || !finite(c.dt) || c.h <= 0 || c.dt <= 0 || !finite(c.grid_origin))
+    if (!finite(c.h) || !finite(c.dt) || c.h <= 0 || c.dt <= 0 || !finite(c.grid_origin) ||
+        !finite(c.viscosity.alpha) || !finite(c.viscosity.beta) || c.viscosity.alpha < 0 || c.viscosity.beta < 0)
         throw std::invalid_argument("invalid simulation configuration");
     return c;
 }
@@ -73,7 +74,10 @@ void Solver::iteration(bool profile) {
     compute_weighted_stress(fields_);
     mark(P::weighted_end);
 
-    update_momentum(fields_, config_.h, config_.dt, cache_gradients_);
+    compute_momentum(fields_, config_.h, cache_gradients_);
+    if (config_.viscosity.enabled())
+        add_viscosity(fields_, config_.viscosity, config_.h, cache_gradients_);
+    update_velocity(fields_, config_.dt);
     mark(P::momentum_end);
 
     compute_kinematics(fields_, config_.h, cache_gradients_);
@@ -83,11 +87,11 @@ void Solver::iteration(bool profile) {
         trace_before(fields_,config_.h,renormalize_);
     }
 
-    for (size_t i = 0; i < materials_.size(); ++i) {
-        const auto& m = materials_[i];
-        if (m.plastic) update_johnson_cook(fields_, Index(i), m, config_.dt);
-        else update_material(fields_, Index(i), {m.density,m.E,m.nu}, config_.dt);
-    }
+    // Energy first: its stress power uses the density before the update.
+    update_energy(fields_, config_.dt);
+    update_density(fields_, config_.dt);
+    pipeline_.run(fields_, config_.dt); // eos > spall > strength > damage
+    assemble_stress(fields_);
     mark(P::material_end);
 
     // Fuses the position update and neighbor validity check.
@@ -104,6 +108,7 @@ Solver::Solver(const Model& model, Config config)
     : config_(validate_config(config)),
       materials_(model.materials()),
       fields_(model.particles().size()),
+      pipeline_(fields_, materials_),
       reuse_(env_integer("SPH_REUSE", 1, 0, 1) != 0),
       cache_gradients_(env_integer("SPH_CACHE_GRADIENT", 0, 0, 1) != 0),
       renormalize_(env_integer("SPH_RENORMALIZE", 1, 0, 1) != 0),
@@ -134,7 +139,6 @@ Solver::Solver(const Model& model, Config config)
 
     std::vector<Vec3> position, velocity;
     std::vector<Real> mass, density, energy;
-    std::vector<Sym3> stress;
     std::vector<Index> material, id;
     for (const Particle& p : model.particles()) {
         CellCoord coord{};
@@ -145,13 +149,8 @@ Solver::Solver(const Model& model, Config config)
         velocity.push_back(p.velocity);
         mass.push_back(p.mass);
         const auto& mat = materials_[p.material];
-        density.push_back(mat.density);
-        Real e = mat.plastic ? mat.eos.e0/mat.density : Real(0);
-        Real pressure = 0;
-        if (mat.plastic && !gruneisen_pressure(mat.eos,mat.density,mat.density,e,pressure))
-            throw std::invalid_argument("invalid initial pressure");
-        energy.push_back(e);
-        stress.push_back({-pressure,-pressure,-pressure,0,0,0});
+        density.push_back(mat.density());
+        energy.push_back(mat.initial_energy());
         material.push_back(p.material);
     }
     upload(fields_.position, position);
@@ -162,14 +161,27 @@ Solver::Solver(const Model& model, Config config)
     upload(fields_.material, material);
 
     upload(fields_.energy, energy);
-    upload(fields_.stress, stress);
-    SPH_CUDA(cudaMemset(fields_.plastic_history.data(), 0, fields_.N * sizeof(JohnsonCookState)));
+    // Registered model state is already zero.
+    SPH_CUDA(cudaMemset(fields_.pressure.data(), 0, fields_.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(fields_.sound_speed.data(), 0, fields_.N * sizeof(Real)));
+    SPH_CUDA(cudaMemset(fields_.deviator.data(), 0, fields_.N * sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(fields_.stress.data(), 0, fields_.N * sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(fields_.failed.data(), 0, fields_.N * sizeof(Byte)));
+    SPH_CUDA(cudaMemset(fields_.velocity_grad.data(), 0, fields_.N * sizeof(Mat3)));
     SPH_CUDA(cudaMemset(fields_.error.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.first_failure.data(), 0, sizeof(FailureRecord)));
     SPH_CUDA(cudaMemset(fields_.rebuild_needed.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.step_active.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.accepted_steps.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.correction_errors.data(), 0, sizeof(int)));
+
+    // Initial pressure, sound speed and stress from the EOS steps at rest.
+    const int active = 1;
+    SPH_CUDA(cudaMemcpy(fields_.step_active.data(), &active, sizeof(int), cudaMemcpyHostToDevice));
+    pipeline_.run(fields_, config_.dt, Phase::eos);
+    assemble_stress(fields_);
+    check_errors();
+    SPH_CUDA(cudaMemset(fields_.step_active.data(), 0, sizeof(int)));
 }
 
 Solver::~Solver() = default;

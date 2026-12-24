@@ -4,6 +4,8 @@
 #include "core/types.hpp"
 #include "core/failure.hpp"
 #include "core/trace.hpp"
+#include <map>
+#include <string>
 
 namespace sph {
 
@@ -17,7 +19,19 @@ enum ErrorFlag : int {
     neighbor_mismatch = 4
 };
 
-// Every persistent GPU allocation used by the solver is declared here.
+// Names under which models share state. Any other name works as well;
+// these are the ones shown in diagnostics.
+inline constexpr const char* plastic_strain_state = "plastic_strain";
+inline constexpr const char* damage_state = "damage";
+
+// One persistent scalar per particle, registered by a material model.
+struct StateField {
+    Field<Real> values, sorted;
+    explicit StateField(size_t n) : values(n), sorted(n) {}
+};
+
+// Every persistent GPU allocation used by the solver is declared here,
+// except state registered by material models (see add_state).
 // N is fixed during a simulation. Dynamic fields retain their capacity.
 // All field sizes are element counts, not bytes (except Field<Byte>).
 struct Fields {
@@ -29,8 +43,11 @@ struct Fields {
     Field<Real>   mass            {N};
     Field<Real>   density         {N};
     Field<Real>   energy          {N};
-    Field<Sym3>   stress          {N};
-    Field<JohnsonCookState> plastic_history {N};
+    Field<Real>   pressure        {N};  // compression-positive, written by EOS and spall
+    Field<Real>   sound_speed     {N};  // written by the EOS
+    Field<Sym3>   deviator        {N};  // written by strength and damage; zero without a strength model
+    Field<Sym3>   stress          {N};  // deviator - pressure*I, assembled after all material steps
+    Field<Byte>   failed          {N};  // FailedFlag bits
     Field<Index>  material        {N};
     Field<Index>  id              {N};
 
@@ -40,12 +57,21 @@ struct Fields {
     Field<Real>   mass_sort       {N};
     Field<Real>   density_sort    {N};
     Field<Real>   energy_sort     {N};
+    Field<Real>   pressure_sort   {N};
+    Field<Real>   sound_speed_sort{N};
+    Field<Sym3>   deviator_sort   {N};
     Field<Sym3>   stress_sort     {N};
-    Field<JohnsonCookState> plastic_history_sort {N};
+    Field<Byte>   failed_sort     {N};
     Field<Index>  material_sort   {N};
     Field<Index>  id_sort         {N};
 
+    // State registered by material models at setup. Sorted automatically.
+    std::map<std::string, StateField> states;
+
     // Kinematics / interaction state, overwritten each physical step
+    Field<Vec3>   acceleration    {N};       // reset by momentum, then pair interactions add
+    Field<Real>   energy_rate     {N};       // likewise; non-stress heating per unit mass
+    Field<Real>   plastic_increment {N};     // written by every strength model
     Field<Real>   density_sum     {0}; // optional, overwritten at pre-drift geometry
     Field<Mat3>   velocity_grad   {N};
     Field<Sym3>   correction      {N};
@@ -89,6 +115,19 @@ struct Fields {
 
     explicit Fields(size_t n) : N(validate(n)) {}
 
+    // Zero-initialized. Models naming the same state share one field.
+    Field<Real>& add_state(const std::string& name) {
+        const auto [it, created] = states.try_emplace(name, N);
+        if (created) SPH_CUDA(cudaMemset(it->second.values.data(), 0, N * sizeof(Real)));
+        return it->second.values;
+    }
+
+    // Null if no model registered this state.
+    Real* state(const std::string& name) {
+        const auto it = states.find(name);
+        return it == states.end() ? nullptr : it->second.values.data();
+    }
+
     // Dynamic field dimensions are defined here as well, not in the kernels.
     void resize_cells(size_t C) {
         if (C > N || C > std::numeric_limits<size_t>::max() / adjacent_cells)
@@ -117,7 +156,8 @@ private:
 inline FailureView failure_view(Fields& f) {
     return {f.first_failure.data(),f.error.data(),f.attempted_step,
         f.id.data(),f.material.data(),f.position.data(),f.velocity.data(),
-        f.density.data(),f.energy.data(),f.stress.data(),f.plastic_history.data(),
+        f.density.data(),f.energy.data(),f.pressure.data(),f.stress.data(),
+        f.state(plastic_strain_state),f.state(damage_state),f.failed.data(),
         f.velocity_grad.data()};
 }
 

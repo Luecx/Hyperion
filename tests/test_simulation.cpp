@@ -1,4 +1,5 @@
 #include "solver/solver.hpp"
+#include "materials/models.hpp"
 #include <cuda_runtime_api.h>
 #include <stdexcept>
 #include <iostream>
@@ -25,14 +26,14 @@ int main() try {
     // that skipped scheduled steps are retried and the physical clock is correct.
     Model m;auto a=m.add_material({1,100,Real(0.25)});auto b=m.add_material({2,200,Real(0.25)});
     Real dx=Real(0.2),dt=Real(0.01);Vec3 velocity{Real(0.5),Real(-0.2),Real(0.1)};
-    for(int i=0;i<27;++i){Index j=i%2?a:b;Real rho=m.materials()[j].density;m.add_particle({{dx*(i%3),dx*((i/3)%3),dx*(i/9)},velocity,rho*dx*dx*dx,j});}
+    for(int i=0;i<27;++i){Index j=i%2?a:b;Real rho=m.materials()[j].density();m.add_particle({{dx*(i%3),dx*((i/3)%3),dx*(i/9)},velocity,rho*dx*dx*dx,j});}
     Solver s(m,{Real(0.26),dt});s.run(35);auto p=ordered(s);
     require(p.size()==m.particles().size(),"particle count changed");
     for(auto& q:p){auto original=m.particles()[q.id];Vec3 expected=original.position+velocity*(35*dt);
         require(dot(q.x-expected,q.x-expected)<Real(1e-10),"rigid translation step accounting incorrect");
         require(dot(q.v-velocity,q.v-velocity)<Real(1e-12),"velocity changed under translation");
         require(q.material==original.material&&q.mass==original.mass,"material/id mapping not preserved");
-        require(q.rho==m.materials()[q.material].density&&q.stress.xx==0&&q.stress.yy==0&&q.stress.zz==0&&q.stress.xy==0&&q.stress.xz==0&&q.stress.yz==0&&q.energy==0,"rigid motion changed material state");}
+        require(q.rho==m.materials()[q.material].density()&&q.stress.xx==0&&q.stress.yy==0&&q.stress.zz==0&&q.stress.xy==0&&q.stress.xz==0&&q.stress.yz==0&&q.energy==0,"rigid motion changed material state");}
     // Deforming lattice: compare exact grid, reusable Verlet, and cached gradients.
     // Uses a spatially nonconstant velocity and an additional rigid translation to force invalidation.
     Model strain;auto mat=strain.add_material({1,100,Real(0.25)});
@@ -57,10 +58,12 @@ int main() try {
     Model plastic;
     JohnsonCook jc{};
     jc.shear=10; jc.A=Real(0.1); jc.B=1; jc.n=Real(0.5);
-    jc.C=Real(0.02); jc.m=1; jc.melt_temperature=1000;
-    jc.reference_temperature=300; jc.reference_rate=1; jc.heat_capacity=2;
-    jc.tensile_pressure=-3; jc.D1=Real(2.5);
-    Index jc_id=plastic.add_johnson_cook(1,jc,{2,Real(1.2),0,0,Real(1.5),0,0});
+    jc.C=Real(0.02); jc.m=1; jc.reference_rate=1; jc.thermal={2,1000,300};
+    JohnsonCookDamage damage{};
+    damage.D1=Real(2.5); damage.reference_rate=1; damage.thermal=jc.thermal;
+    // The order of use() must not matter.
+    Index jc_id=plastic.add_material(Material(1).use(damage).use(jc).use(SpallCutoff{-3})
+        .use(Gruneisen{2,Real(1.2),0,0,Real(1.5),0,0}));
     for(int i=0;i<125;++i) {
         Vec3 x{dx*(i%5),dx*((i/5)%5),dx*(i/25)};
         plastic.add_particle({x,{x.y,0,0},dx*dx*dx,jc_id});
@@ -72,16 +75,16 @@ int main() try {
     auto before=ordered(shear);
     bool yielded=false;
     for(const auto& q:before) {
-        yielded=yielded || q.plastic_history.plastic_strain>0;
-        require(!q.plastic_history.spalled && q.plastic_history.damage<1,"unexpected shear failure");
+        yielded=yielded || q.history.plastic_strain>0;
+        require(!q.history.spalled && q.history.damage<1,"unexpected shear failure");
     }
     require(yielded,"no plastic strain developed in shear");
     shear.run(1);
     auto after=ordered(shear);
     for(size_t i=0;i<after.size();++i) {
         require(after[i].id==before[i].id,"JC particle mapping changed");
-        require(after[i].plastic_history.plastic_strain>=before[i].plastic_history.plastic_strain &&
-            after[i].plastic_history.damage>=before[i].plastic_history.damage,"JC history lost during rebuild");
+        require(after[i].history.plastic_strain>=before[i].history.plastic_strain &&
+            after[i].history.damage>=before[i].history.damage,"JC history lost during rebuild");
     }
 
     // Single isolated particle: zero-length CSR and gradient storage, with

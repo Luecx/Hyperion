@@ -1,6 +1,6 @@
 #pragma once
 
-#include "materials/johnson_cook.hpp"
+#include "core/history.hpp"
 
 namespace sph {
 
@@ -17,7 +17,7 @@ struct TraceRecord {
     Real energy_before{}, energy_after{};
     Sym3 stress_before{}, stress_after{}, moment{}, correction{};
     Mat3 gradient{}, raw_gradient{};
-    JohnsonCookState history_before{}, history_after{};
+    History history_before{}, history_after{};
 };
 
 } // namespace sph

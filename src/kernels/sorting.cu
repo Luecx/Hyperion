@@ -19,10 +19,12 @@ __global__ void reorder_kernel(
     int n, const int* permutation,
     const Vec3* position, const Vec3* velocity,
     const Real* mass, const Real* density, const Real* energy,
-    const Sym3* stress, const JohnsonCookState* history, const Index* material, const Index* id,
+    const Real* pressure, const Real* sound_speed, const Sym3* deviator,
+    const Sym3* stress, const Byte* failed, const Index* material, const Index* id,
     Vec3* position_sort, Vec3* velocity_sort,
     Real* mass_sort, Real* density_sort, Real* energy_sort,
-    Sym3* stress_sort, JohnsonCookState* history_sort, Index* material_sort, Index* id_sort) {
+    Real* pressure_sort, Real* sound_speed_sort, Sym3* deviator_sort,
+    Sym3* stress_sort, Byte* failed_sort, Index* material_sort, Index* id_sort) {
     int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i >= n) return;
     int j = permutation[i];
@@ -31,10 +33,19 @@ __global__ void reorder_kernel(
     mass_sort[i] = mass[j];
     density_sort[i] = density[j];
     energy_sort[i] = energy[j];
+    pressure_sort[i] = pressure[j];
+    sound_speed_sort[i] = sound_speed[j];
+    deviator_sort[i] = deviator[j];
     stress_sort[i] = stress[j];
-    history_sort[i] = history[j];
+    failed_sort[i] = failed[j];
     material_sort[i] = material[j];
     id_sort[i] = id[j];
+}
+
+// State registered by material models, one launch per field.
+__global__ void reorder_state_kernel(int n, const int* permutation, const Real* values, Real* sorted) {
+    int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) sorted[i] = values[permutation[i]];
 }
 
 size_t sorting_workspace(Fields& f) {
@@ -58,9 +69,11 @@ void sort_particles(Fields& f) {
     reorder_kernel<<<blocks(int(f.N)), threads>>>(
         int(f.N), f.permutation.data(),
         f.position.data(), f.velocity.data(), f.mass.data(), f.density.data(),
-        f.energy.data(), f.stress.data(), f.plastic_history.data(), f.material.data(), f.id.data(),
+        f.energy.data(), f.pressure.data(), f.sound_speed.data(), f.deviator.data(),
+        f.stress.data(), f.failed.data(), f.material.data(), f.id.data(),
         f.position_sort.data(), f.velocity_sort.data(), f.mass_sort.data(),
-        f.density_sort.data(), f.energy_sort.data(), f.stress_sort.data(), f.plastic_history_sort.data(),
+        f.density_sort.data(), f.energy_sort.data(), f.pressure_sort.data(),
+        f.sound_speed_sort.data(), f.deviator_sort.data(), f.stress_sort.data(), f.failed_sort.data(),
         f.material_sort.data(), f.id_sort.data());
     SPH_CUDA(cudaGetLastError());
     f.position.swap(f.position_sort);
@@ -68,10 +81,21 @@ void sort_particles(Fields& f) {
     f.mass.swap(f.mass_sort);
     f.density.swap(f.density_sort);
     f.energy.swap(f.energy_sort);
+    f.pressure.swap(f.pressure_sort);
+    f.sound_speed.swap(f.sound_speed_sort);
+    f.deviator.swap(f.deviator_sort);
     f.stress.swap(f.stress_sort);
-    f.plastic_history.swap(f.plastic_history_sort);
+    f.failed.swap(f.failed_sort);
     f.material.swap(f.material_sort);
     f.id.swap(f.id_sort);
+
+    for (auto& entry : f.states) {
+        StateField& state = entry.second;
+        reorder_state_kernel<<<blocks(int(f.N)), threads>>>(
+            int(f.N), f.permutation.data(), state.values.data(), state.sorted.data());
+        SPH_CUDA(cudaGetLastError());
+        state.values.swap(state.sorted);
+    }
 }
 
 } // namespace sph

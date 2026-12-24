@@ -1,4 +1,7 @@
 #include "io/keyword.hpp"
+#include "materials/gruneisen.hpp"
+#include "materials/johnson_cook_damage.hpp"
+#include "materials/spall.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -38,7 +41,9 @@ int main() try {
     auto input = read_keyword(path);
     require(input.model.particles().size() == 2, "wrong particle count");
     require(input.model.materials().size() == 1, "wrong material count");
-    require(input.model.materials()[0].density == 2, "wrong density");
+    require(input.model.materials()[0].density() == 2, "wrong density");
+    require(input.model.materials()[0].find<LinearEos>() && input.model.materials()[0].find<LinearElastic>(),
+        "elastic card must provide EOS and strength");
     require(input.model.particles()[1].position.x == 1, "wrong position");
     require(input.model.particles()[1].mass == 2, "wrong mass");
     auto v0=input.model.particles()[0].velocity;
@@ -70,10 +75,16 @@ int main() try {
     auto plastic = read_keyword(path);
     require(plastic.model.materials().size()==1,"wrong JC material count");
     const auto& m=plastic.model.materials()[0];
-    require(m.plastic && m.density==2 && m.strength.shear==10 &&
-        m.strength.D1==Real(2.5) && m.strength.minimum_fracture_strain==Real(1e-6),
-        "wrong JC parameters");
-    require(m.eos.c==2 && m.eos.gamma0==Real(1.5),"wrong EOS association");
+    const auto* strength=m.find<JohnsonCook>();
+    const auto* damage=m.find<JohnsonCookDamage>();
+    const auto* spall=m.find<SpallCutoff>();
+    const auto* eos=m.find<Gruneisen>();
+    require(strength && damage && spall && eos && m.model_count()==4,"wrong JC model set");
+    require(m.density()==2 && strength->shear==10 && strength->n==Real(0.5) && strength->thermal.melt_temperature==1000 &&
+        strength->thermal.heat_capacity==2 && spall->tensile_pressure==-3,"wrong JC parameters");
+    require(damage->D1==Real(2.5) && damage->minimum_fracture_strain==Real(1e-6) &&
+        damage->reference_rate==1 && damage->thermal.melt_temperature==1000,"wrong damage parameters");
+    require(eos->c==2 && eos->gamma0==Real(1.5),"wrong EOS association");
     require(plastic.model.particles()[0].velocity.x==4 &&
         plastic.model.particles()[0].velocity.z==-1,"wrong comma-separated velocity");
 

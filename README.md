@@ -11,7 +11,7 @@ A data-oriented CUDA solver for classical solid SPH. The command-line entry poin
 
 Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math and reader tests.
 
-The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk] [--frames N]`.
+The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--alpha A] [--beta B] [--output FILE.vtk] [--frames N]`.
 It defaults to 100 steps and no VTK output.
 
     ./build/hyperion input.k --steps 1000 --output result.vtk --frames 11
@@ -37,6 +37,9 @@ The logarithmic rate factor is clamped below the reference rate.
 Plastic strain, damage and spall state persist through spatial sorting and
 can be written to VTK.
 
+Known limitation: with D3 != 0, plastic flow at (nearly) zero equivalent stress,
+as after melting, has no finite fracture strain and stops the run with an error.
+
 This is a first-order split constitutive update, not a validated reproduction
 of the LS-DYNA integrator. `*INITIAL_VELOCITY_NODE` is imported by original
 node ID; only global translational velocities are supported (zero rotation
@@ -51,6 +54,51 @@ The default smoothing length is 1.3 times the cube root of the median particle v
 Both can be overridden on the command line. The automatic h assumes comparable particle
 sizes and a common smoothing length. Input IDs are mapped to internal particle indices.
 
+## Material pipeline
+
+A material is a density plus a set of independent models, chosen at runtime:
+
+    Material(rho).use(Gruneisen{...}).use(SpallCutoff{...}).use(JohnsonCook{...}).use(JohnsonCookDamage{...})
+    Material(rho).use(Gruneisen{...})   // no deviatoric stress
+
+Each model is its own kernel. It reads and writes fields and knows no other
+model. After momentum and kinematics, every step runs in this order:
+
+| Step | Reads | Writes |
+|---|---|---|
+| energy | previous `stress` and `density`, gradient, `energy_rate` | `energy` |
+| density | gradient | `density` |
+| EOS | `density`, `energy` (linear EOS: gradient) | `pressure`, `sound_speed` |
+| spall | `pressure` | `pressure`, `failed` |
+| strength | gradient, `energy`, `failed` | `deviator`, `plastic_increment`, own state |
+| damage | `pressure`, `energy`, `deviator`, `plastic_increment` | `deviator`, `failed`, own state |
+| stress | `pressure`, `deviator` | `stress` = `deviator` - `pressure` I |
+
+The order of phases is fixed because it is physical; the order of `use()` calls
+is irrelevant. A material has at most one model per phase, needs an EOS, and
+damage needs strength. Materials without a strength model keep a zero deviator.
+There is one launch per model, not per material: parameters are in a
+table indexed by material ID. Models no material uses are not launched.
+
+To add a model:
+
+1. `src/materials/my_model.hpp`: parameter struct (`phase`, `name`, `validate`) and its law as a host/device function.
+2. `src/materials/my_model.cu`: the kernel and `launch`; list the file in `CMakeLists.txt`.
+3. `src/materials/models.hpp`: declare `launch`; optionally `register_state` with `f.add_state("name")`.
+   Registered state is zero-initialized, sorted with the particles and written to VTK.
+4. `src/materials/pipeline.cu`: one `add<MyModel>` line.
+5. Optional: a parse function in the table of `src/io/material_cards.cpp`.
+
+## Artificial viscosity
+
+Monaghan viscosity between approaching particles is on by default with
+alpha = 1 and beta = 2 (`--alpha`, `--beta`; both 0 disables the kernel). Without it
+the solver has no shock dissipation. The dissipated kinetic energy is added to the
+internal energy. It uses the bulk sound speed from each particle's EOS. The
+pair interaction is a separate kernel adding to `acceleration` and `energy_rate`;
+further pair interactions can be added in the same way. `test_impact`
+compares a 6 km/s aluminium plate impact with the exact Hugoniot state.
+
 ## Read the code
 
 - `src/core/fields.hpp`: all GPU-owned arrays, element types, initial lengths, and lifetime groups.
@@ -58,10 +106,13 @@ sizes and a common smoothing length. Input IDs are mapped to internal particle i
 - `src/solver/solver.cu`: rebuild sequence, physical step sequence, one-time initialization.
 - `src/solver/dispatch.cu`: batching, device validity gate and retries, error handling.
 - `src/kernels/*.cu`: functions taking only the raw device pointers required; small host launch functions take Fields.
-- `src/materials/elastic.cu`: linear elastic update.
-- `src/materials/johnson_cook.{hpp,cu}`: strength law, persistent history and GPU update.
-- `src/materials/gruneisen.hpp`: pressure equation of state.
-- `src/io/keyword.cpp`: geometry, masses, part-to-material/EOS association and constitutive parameters.
+- `src/kernels/viscosity.cu`: artificial viscosity.
+- `src/kernels/thermodynamics.cu`: energy, density and total stress, common to all materials.
+- `src/materials/material.hpp`: phases and runtime material definition.
+- `src/materials/pipeline.{hpp,cu}`: builds and runs the ordered material steps.
+- `src/materials/<model>.{hpp,cu}`: one law and its kernel per model.
+- `src/io/keyword.cpp`: geometry, masses and part-to-material/EOS association.
+- `src/io/material_cards.cpp`: one parse function per material or EOS keyword.
 - `src/io/vtk.cpp`: downloads and writes output.
 - `src/solver/profiling.*`: timing only.
 
@@ -110,7 +161,8 @@ physical step. avg GPU is the CUDA event interval divided by accepted steps
 - CPU: math, Morton coordinates, kernel, elastic material, model, keyword reader, Johnson-Cook and Gruneisen material points.
 - GPU: sparse grid and exact CSR neighborhood vs brute force, sort ID mapping,
   changed positions, invalid coordinates; rigid translation checks batch
-  invalidation and retry; deforming wave checks fresh CSR, reused CSR and cache.
+  invalidation and retry; deforming wave checks fresh CSR, reused CSR and cache;
+  plate impact checks viscosity, EOS and a strengthless material against the Hugoniot.
 
 GPU compilation/execution must be verified with a CUDA toolkit and device.
 
@@ -197,7 +249,7 @@ momentum operator. SPH_RENORMALIZE=0 remains a separate run-wide debug option.
 The console column corr.err counts numerical correction failures; the trace
 column correction_failed replaces correction_fallback.
 
-Both material kernels now advance density with the same frozen-gradient
+The density kernel advances all materials with the frozen-gradient
 exponential update, rho_new = rho * exp(-dt * trace(L)). This preserves
 positivity in exact arithmetic without a density floor. Nonrepresentable
 or nonfinite states still cause a diagnostic error. This is a history-dependent

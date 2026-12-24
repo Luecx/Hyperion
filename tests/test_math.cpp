@@ -39,10 +39,14 @@ int main() try {
         Real fd=(kernel(std::sqrt(dot(a,a)),h)-kernel(std::sqrt(dot(b,b)),h))/(2*eps);
         check(std::abs(fd-g[i])<Real(0.002),"gradient finite difference");
     }
-    Mat3 l{};l.a[0][0]=1;Sym3 s=elastic_update({},l,100,Real(0.25),Real(0.01));
+    Mat3 l{};l.a[0][0]=1;Material elastic=ElasticMaterial{1,100,Real(0.25)};
+    auto elastic_step=[&](Real p,Sym3 dev,const Mat3& grad){
+        Real c=0;check(linear_pressure(*elastic.find<LinearEos>(),grad,Real(0.01),1,p,c),"linear EOS");
+        return total_stress(p,deviatoric_trial(dev,grad,elastic.find<LinearElastic>()->shear,Real(0.01)));};
+    Sym3 s=elastic_step(0,{},l);
     check(std::abs(s.xx-Real(1.2))<1e-5&&std::abs(s.yy-Real(0.4))<1e-5&&std::abs(s.zz-Real(0.4))<1e-5,"elastic uniaxial strain");
     Mat3 rotation{};rotation.a[0][1]=-1;rotation.a[1][0]=1;
-    s=elastic_update({1,1,1,0,0,0},rotation,100,Real(0.25),Real(0.01));
+    s=elastic_step(-1,{},rotation);
     check(s.xx==1&&s.yy==1&&s.zz==1&&s.xy==0,"hydrostatic stress rotation");
     Model model;auto m=model.add_material({1,100,Real(0.25)});model.add_particle({{}, {},1,m});
     bool threw=false;try{model.add_particle({{}, {},1,42});}catch(const std::invalid_argument&){threw=true;}check(threw,"model rejects invalid material");

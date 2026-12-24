@@ -13,7 +13,9 @@ void Solver::print_header() const {
               << " | dt=" << config_.dt << " | h=" << config_.h << '\n'
               << "Neighbors: " << (reuse_ ? "buffered CSR" : "CSR rebuilt every step")
               << " | skin=" << skin_ << " | gradient cache=" << (cache_gradients_ ? "ON" : "OFF") << '\n'
-              << "Timings [ms]: avg = interval average; stages = last accepted step; rebuild_ms = total setup in interval.\n"
+              << "Material steps: " << pipeline_.description()
+              << " | viscosity alpha=" << config_.viscosity.alpha << " beta=" << config_.viscosity.beta << '\n'
+              << "Timings [ms]: avg = interval average; stages = last accepted step (momentum includes viscosity); rebuild_ms = total setup in interval.\n"
               << setw(10) << "step" << setw(13) << "time" << setw(9) << "cells" << setw(9) << "corr.err"
               << setw(10) << "nbrs/pt" << setw(10) << "rebuilds" << setw(13) << "rebuild_ms"
               << setw(11) << "avg GPU" << setw(11) << "avg wall" << setw(11) << "sample"

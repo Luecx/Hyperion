@@ -1,20 +1,33 @@
 #pragma once
 
 #include "core/failure_reason.hpp"
+#include "materials/material.hpp"
 
 namespace sph {
 
 // Mie-Gruneisen EOS (LS-DYNA EOS type 4). Compression-positive pressure.
 // The solver stores specific internal energy; the EOS uses energy per initial volume.
 struct Gruneisen {
+    static constexpr Phase phase = Phase::eos;
+    static constexpr const char* name = "gruneisen";
     Real c{}, s1{}, s2{}, s3{};
     Real gamma0{}, a{};
     Real e0{}; // initial energy per reference volume
+
+    Real initial_energy(Real density) const { return e0/density; }
+    void validate() const {
+        for (Real v : {c,s1,s2,s3,gamma0,a,e0})
+            if (!finite(v)) throw std::invalid_argument("nonfinite Gruneisen parameter");
+        if (c <= 0) throw std::invalid_argument("invalid Gruneisen sound speed");
+    }
 };
 
+// Pressure and isentropic bulk sound speed,
+//     c^2 = dp/drho|_e + (p/rho^2) dp/de|_rho.
+// The linear tension branch can lose stability in strong expansion; the speed is zero there.
 SPH_HD inline bool gruneisen_pressure(
-    const Gruneisen& eos, Real rho0, Real rho,
-    Real specific_energy, Real& pressure, FailureReason* reason = nullptr) {
+    const Gruneisen& eos, Real rho0, Real rho, Real specific_energy,
+    Real& pressure, Real& sound_speed, FailureReason* reason = nullptr) {
     if (!finite(rho0) || rho0 <= 0) return fail(reason,FailureReason::eos_reference_density);
     if (!finite(rho) || rho <= 0) return fail(reason,FailureReason::density);
     if (!finite(specific_energy)) return fail(reason,FailureReason::energy);
@@ -23,6 +36,7 @@ SPH_HD inline bool gruneisen_pressure(
     const Real energy = rho0 * specific_energy;
     const Real bulk = rho0 * eos.c * eos.c;
     Real cold = bulk * mu;
+    Real cold_slope = bulk; // d(cold)/d(mu)
     if (mu > 0) {
         const Real x = mu / (Real(1) + mu);
         const Real denominator = Real(1) - (eos.s1 - Real(1))*mu
@@ -31,10 +45,19 @@ SPH_HD inline bool gruneisen_pressure(
         if (!finite(denominator) || denominator <= 0) return fail(reason,FailureReason::eos_compression_pole);
         const Real numerator = Real(1) + (Real(1) - eos.gamma0/Real(2))*mu
             - eos.a*mu*mu/Real(2);
-        cold *= numerator / (denominator*denominator);
+        const Real numerator_slope = Real(1) - eos.gamma0/Real(2) - eos.a*mu;
+        const Real denominator_slope = -(eos.s1 - Real(1))
+            - eos.s2*x*(Real(2)-x) - eos.s3*x*x*(Real(3)-Real(2)*x);
+        const Real square = denominator*denominator;
+        cold *= numerator / square;
+        cold_slope = bulk*(numerator + mu*numerator_slope
+            - Real(2)*mu*numerator*denominator_slope/denominator) / square;
     }
-    pressure = cold + (eos.gamma0 + eos.a*mu)*energy;
-    return finite(pressure) || fail(reason,FailureReason::eos_pressure);
+    const Real gamma = eos.gamma0 + eos.a*mu;
+    pressure = cold + gamma*energy;
+    const Real c2 = (cold_slope + eos.a*energy)/rho0 + pressure*gamma*rho0/(rho*rho);
+    sound_speed = c2 > 0 ? ::sqrt(c2) : Real(0);
+    return (finite(pressure) && finite(sound_speed)) || fail(reason,FailureReason::eos_pressure);
 }
 
 } // namespace sph
