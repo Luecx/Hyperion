@@ -11,7 +11,7 @@ int main() try {
     TraceRecord r{};
     r.step=5;
     r.particle=42;
-    r.correction_fallback=true;
+    r.correction_failed=true;
     r.gradient.a[0][0]=2;
     r.density_before=1;
     r.density_after=Real(0.5);

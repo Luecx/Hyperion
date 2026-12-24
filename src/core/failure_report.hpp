@@ -38,6 +38,7 @@ inline const char* reason_name(FailureReason reason) {
     case FailureReason::jc_flow_stress: return "nonfinite radial-return flow stress";
     case FailureReason::jc_fracture_singularity: return "singular fracture triaxiality";
     case FailureReason::jc_fracture_strain: return "nonfinite fracture strain";
+    case FailureReason::correction_matrix: return "invalid regularized moment matrix";
     case FailureReason::jc_result: return "nonfinite Johnson-Cook result or history";
     default: return "unknown";
     }

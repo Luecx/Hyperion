@@ -15,6 +15,7 @@ SPH_HD inline void add_moment(Sym3& m, Vec3 d, Vec3 g, Real w) {
     m.yz -= Real(0.5)*w*(d.y*g.z+d.z*g.y);
 }
 
+// Historical correction, retained for verification comparisons only.
 // Scale before inverting; refuse to amplify a nearly rank-deficient support.
 // A flagged particle falls back to the original uncorrected operator.
 // Thresholds are numerical safeguards, not a physical damage criterion.
@@ -43,6 +44,65 @@ SPH_HD inline bool invert_moment(Sym3 m, Sym3& inverse) {
     if(norm_inf>Real(32)) return false;
     inverse=candidate;
     return true;
+}
+
+// Production correction: continuously damped pseudoinverse of the symmetric
+// moment matrix. For an eigenvalue s, the response is s/(s*s+lambda*lambda).
+// No identity fallback: unsupported directions smoothly tend to zero.
+// The absolute damping bounds gain; relative damping limits conditioning.
+// Scaling is only numerical and does not change the mathematical operator.
+SPH_HD inline bool regularized_moment(Sym3 m, Sym3& inverse) {
+    inverse={};
+    if (!finite(m)) return false;
+    constexpr Real absolute=Real(1.0/64.0), relative=Real(0.01);
+    Real scale=1;
+    for(int i=0;i<3;++i) for(int j=0;j<3;++j) {
+        Real a=m.at(i,j); a=a<0?-a:a;
+        if(a>scale) scale=a;
+    }
+    Mat3 a{}, normal{};
+    Real norm2=0;
+    for(int i=0;i<3;++i) for(int j=0;j<3;++j) {
+        a.a[i][j]=m.at(i,j)/scale;
+        norm2+=a.a[i][j]*a.a[i][j];
+    }
+    const Real abs_scaled=absolute/scale;
+    const Real lambda2=abs_scaled*abs_scaled+relative*relative*norm2;
+    for(int i=0;i<3;++i) for(int j=0;j<=i;++j) {
+        Real value=i==j?lambda2:Real(0);
+        for(int k=0;k<3;++k) value+=a.a[k][i]*a.a[k][j];
+        normal.a[i][j]=normal.a[j][i]=value;
+    }
+
+    // Cholesky solve (A^T A + lambda^2 I) X = A^T.
+    Mat3 lower{};
+    for(int i=0;i<3;++i) for(int j=0;j<=i;++j) {
+        Real value=normal.a[i][j];
+        for(int k=0;k<j;++k) value-=lower.a[i][k]*lower.a[j][k];
+        if(i==j) {
+            if(!finite(value) || value<=0) return false;
+            lower.a[i][j]=::sqrt(value);
+        } else lower.a[i][j]=value/lower.a[j][j];
+    }
+    Mat3 result{};
+    for(int j=0;j<3;++j) {
+        Real y[3]{};
+        for(int i=0;i<3;++i) {
+            Real value=a.a[i][j];
+            for(int k=0;k<i;++k) value-=lower.a[i][k]*y[k];
+            y[i]=value/lower.a[i][i];
+        }
+        for(int i=2;i>=0;--i) {
+            Real value=y[i];
+            for(int k=i+1;k<3;++k) value-=lower.a[k][i]*result.a[k][j];
+            result.a[i][j]=value/lower.a[i][i];
+        }
+    }
+    inverse={result.a[0][0]/scale,result.a[1][1]/scale,result.a[2][2]/scale,
+        (result.a[0][1]+result.a[1][0])*(Real(0.5)/scale),
+        (result.a[0][2]+result.a[2][0])*(Real(0.5)/scale),
+        (result.a[1][2]+result.a[2][1])*(Real(0.5)/scale)};
+    return finite(inverse);
 }
 
 SPH_HD inline Mat3 right_multiply_sym(const Mat3& a, Sym3 b) {

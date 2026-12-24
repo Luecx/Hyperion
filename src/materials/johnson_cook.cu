@@ -1,4 +1,5 @@
 #include "kernels/kernels.hpp"
+#include "core/density.hpp"
 
 namespace sph {
 
@@ -16,7 +17,7 @@ __global__ void update_johnson_cook_kernel(
         return;
     }
 
-    const Real next_rho = rho*(1-dt*trace(L));
+    const Real next_rho = integrate_density(rho,L,dt);
     const Real next_energy = energy[i]+dt*stress_power(stress[i],L)/rho;
     Real pressure = 0;
     FailureReason reason = FailureReason::none;

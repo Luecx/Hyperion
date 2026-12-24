@@ -137,7 +137,7 @@ int main() try {
     upload_positions(bad,{{0,0,0}});
     Real rho = 1;
     Mat3 L{};
-    L.a[0][0] = 2;
+    L.a[0][0] = 2000;
     int active = 1;
     SPH_CUDA(cudaMemcpy(bad.density.data(),&rho,sizeof(rho),cudaMemcpyHostToDevice));
     SPH_CUDA(cudaMemcpy(bad.velocity_grad.data(),&L,sizeof(L),cudaMemcpyHostToDevice));
@@ -150,7 +150,7 @@ int main() try {
     require(failure.stage==int(FailureStage::johnson_cook) &&
         failure.reason==FailureReason::density && failure.step==123 &&
         failure.particle_id==0 && failure.has_gradient &&
-        failure.has_material_trial && failure.trial_density==-1,
+        failure.has_material_trial && failure.trial_density==0,
         "incorrect first-failure snapshot");
     bad.attempted_step=124;
     update_johnson_cook(bad,0,mat,1);
@@ -161,10 +161,14 @@ int main() try {
     bad.trace_index.resize_discard(1);
     bad.trace_records.resize_discard(1);
     SPH_CUDA(cudaMemset(bad.neighbor_offsets.data(),0,2*sizeof(Offset)));
-    SPH_CUDA(cudaMemset(bad.correction.data(),0,sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(bad.rebuild_needed.data(),0,sizeof(int)));
+    SPH_CUDA(cudaMemset(bad.accepted_steps.data(),0,sizeof(int)));
     SPH_CUDA(cudaMemset(bad.error.data(),0,sizeof(int)));
     SPH_CUDA(cudaMemset(bad.first_failure.data(),0,sizeof(FailureRecord)));
-    SPH_CUDA(cudaMemcpy(bad.accepted_steps.data(),&active,sizeof(active),cudaMemcpyHostToDevice));
+    compute_correction(bad,1,true,false,true);
+    auto B=read(bad.correction)[0];
+    require(B.xx==0 && B.yy==0 && B.zz==0 && read(bad.correction_errors)[0]==0,
+        "empty support produced a correction failure or nonzero operator");
     find_trace_index(bad,0);
     compute_density_sum(bad,1);
     trace_before(bad,1,true);
@@ -172,8 +176,8 @@ int main() try {
     trace_after(bad);
     auto tr=read(bad.trace_records)[0];
     require(tr.step==124 && tr.particle==0 && tr.density_before==1 &&
-        tr.density_after==1 && tr.density_sum==kernel(0,1) && tr.density_self==kernel(0,1) && tr.correction_fallback && tr.active_neighbors==0 &&
-        tr.error_flags==invalid_state && trace(tr.gradient)==2,
+        tr.density_after==1 && tr.density_sum==kernel(0,1) && tr.density_self==kernel(0,1) && !tr.correction_failed && tr.active_neighbors==0 &&
+        tr.error_flags==invalid_state && trace(tr.gradient)==2000,
         "incorrect trace record on material failure");
     // Density diagnostic against a brute-force mass sum. Deliberately include
     // extra buffered entries outside 2h, coincident particles, unequal masses,

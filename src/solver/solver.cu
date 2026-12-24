@@ -169,7 +169,7 @@ Solver::Solver(const Model& model, Config config)
     SPH_CUDA(cudaMemset(fields_.rebuild_needed.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.step_active.data(), 0, sizeof(int)));
     SPH_CUDA(cudaMemset(fields_.accepted_steps.data(), 0, sizeof(int)));
-    SPH_CUDA(cudaMemset(fields_.fallback.data(), 0, sizeof(int)));
+    SPH_CUDA(cudaMemset(fields_.correction_errors.data(), 0, sizeof(int)));
 }
 
 Solver::~Solver() = default;

@@ -97,7 +97,7 @@ SPH_RENORMALIZE=1, SPH_REUSE=1, SPH_CACHE_GRADIENT=0, SPH_LOG_EVERY=100.
 VTK output is written only when `--output` or `--frames` is given.
 
 The correction and weighted-stress launches are now separate for clarity.
-The spatial and physical discretization is otherwise unchanged. Floating-point
+See the production correction and density section below for the current formulation. Floating-point
 summation order can differ between rebuild schedules. In the console,
 rebuild_ms is total setup in the logged interval; sample is the last accepted
 physical step. avg GPU is the CUDA event interval divided by accepted steps
@@ -133,7 +133,7 @@ This records the pre-drift position, post-momentum velocity, density,
 specific energy, stress and history before/after material integration,
 buffered and nonzero-gradient neighbor counts, applied correction and
 velocity gradient, and a diagnostic recomputation of the moment matrix,
-fallback decision and uncorrected gradient. An error flag marks a row
+regularized solve failure status and uncorrected gradient. An error flag marks a row
 where a solver error was detected; its after-values can be partial.
 The particle lookup is refreshed after each spatial sort. Trace buffers
 are allocated only when enabled, and copied/written at existing dispatch
@@ -161,8 +161,9 @@ positions and velocities, not on a coupled force/material simulation:
     cmake --build build-cpu -j --target test_density_formulations
     ./build-cpu/test_density_formulations
 
-The columns are raw continuity integration, existing corrected continuity
-integration, direct kernel mass sum, and a candidate position functional
+The columns are raw continuity integration, legacy corrected continuity
+integration, new regularized/exponential integration, direct kernel mass sum,
+and a candidate position functional
 `rho_ref * sum(x) / sum(X)` with a fixed reference-time normalization.
 The comparison covers uniform compression of a 9x9x9 lattice at its center,
 face and corner, reversal of that deformation, and separation/rejoining of
@@ -173,5 +174,30 @@ It does NOT eliminate changing support bias at free surfaces; its results
 are reported alongside the analytic homogeneous density. A positive and
 reversible position functional is not by itself a consistent coupled
 SPH discretization; corresponding pressure/force and energy operators
-would need independent verification. Production density integration is
-unchanged.
+would need independent verification. The position-only candidate is not used
+for production.
+
+## Production correction and density evolution
+
+The default renormalization is now a single continuous Tikhonov operator,
+not the former inverse/identity fallback:
+
+    B = (M^T M + lambda^2 I)^(-1) M^T
+    lambda^2 = (1/64)^2 + (0.01)^2 ||M||_F^2
+
+The symmetric moment M uses the existing weights. A scaled Cholesky solve
+evaluates the operator; unsupported modes tend to zero continuously.
+The damping constants are initial numerical choices, verified on prescribed
+affine and rank-deficient tests, not calibrated for a coupled simulation.
+A failed solve is an error, not a switch to an uncorrected gradient.
+The correction is used consistently in the existing gradient and adjoint
+momentum operator. SPH_RENORMALIZE=0 remains a separate run-wide debug option.
+The console column corr.err counts numerical correction failures; the trace
+column correction_failed replaces correction_fallback.
+
+Both material kernels now advance density with the same frozen-gradient
+exponential update, rho_new = rho * exp(-dt * trace(L)). This preserves
+positivity in exact arithmetic without a density floor. Nonrepresentable
+or nonfinite states still cause a diagnostic error. This is a history-dependent
+time integration, NOT the position-only density candidate; exact coupled
+energy conservation and large-deformation stability remain to be verified.

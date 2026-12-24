@@ -10,7 +10,7 @@ struct TraceRecord {
     Index particle{}, material{};
     int sorted_index{};
     uint64_t buffered_neighbors{}, active_neighbors{};
-    bool correction_enabled{}, correction_fallback{};
+    bool correction_enabled{}, correction_failed{};
     int error_flags{};
     Vec3 x{}, v{};
     Real density_before{}, density_after{}, density_sum{}, density_self{};

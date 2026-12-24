@@ -19,4 +19,11 @@ SPH_HD inline Real reference_density_sum(Real reference_density, Real initial_su
     return reference_density * (current_sum/initial_sum);
 }
 
+// Exact density evolution for a frozen velocity gradient over a time step.
+// Preserves positivity in exact arithmetic; representability is still checked
+// by the material update (no flooring/clamping of density).
+SPH_HD inline Real integrate_density(Real rho, const Mat3& L, Real dt) {
+    return rho*::exp(-dt*trace(L));
+}
+
 } // namespace sph

@@ -44,7 +44,7 @@ __global__ void trace_before_kernel(
         outer_add(r.raw_gradient,v[j]-v[i],g,w);
     }
     Sym3 unused{};
-    r.correction_fallback=renormalize && finite(rho[i]) && rho[i]>0 && !invert_moment(r.moment,unused);
+    r.correction_failed=renormalize && finite(rho[i]) && rho[i]>0 && !regularized_moment(r.moment,unused);
     records[*accepted-1]=r;
 }
 

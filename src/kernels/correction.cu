@@ -7,7 +7,7 @@ __global__ void compute_correction_kernel(
     int n, const Vec3* position, const Real* mass, const Real* density,
     const Offset* offsets, const int* neighbors, Vec3* gradients, Sym3* correction,
     Real h, bool enabled, const int* rebuild_needed, int* step_active,
-    int* accepted_steps, int* fallback, FailureView failure) {
+    int* accepted_steps, int* correction_errors, FailureView failure) {
     int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
 
     // GPU-side dispatch gate, fused into the first kernel.
@@ -33,8 +33,10 @@ __global__ void compute_correction_kernel(
                 add_moment(M, d, g, mass[j] / density[i]);
         }
 
-        if (enabled && valid && !invert_moment(M, B) && fallback)
-            atomicAdd(fallback, 1);
+        if (enabled && valid && !regularized_moment(M,B)) {
+            capture_failure(failure,i,FailureStage::correction,FailureReason::correction_matrix,invalid_state);
+            if (correction_errors) atomicAdd(correction_errors,1);
+        }
     }
 
     correction[i] = B;
@@ -55,13 +57,13 @@ __global__ void compute_weighted_stress_kernel(
 }
 
 void compute_correction(Fields& f, Real h, bool enabled, bool cache_gradients, bool profile) {
-    if (profile) SPH_CUDA(cudaMemsetAsync(f.fallback.data(), 0, sizeof(int), 0));
+    if (profile) SPH_CUDA(cudaMemsetAsync(f.correction_errors.data(), 0, sizeof(int), 0));
     compute_correction_kernel<<<blocks(int(f.N)), threads>>>(
         int(f.N), f.position.data(), f.mass.data(), f.density.data(),
         f.neighbor_offsets.data(), f.neighbors.data(),
         cache_gradients ? f.kernel_gradients.data() : nullptr, f.correction.data(),
         h, enabled, f.rebuild_needed.data(), f.step_active.data(), f.accepted_steps.data(),
-        profile ? f.fallback.data() : nullptr, failure_view(f));
+        profile ? f.correction_errors.data() : nullptr, failure_view(f));
     SPH_CUDA(cudaGetLastError());
 }
 

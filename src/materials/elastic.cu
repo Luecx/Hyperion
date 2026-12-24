@@ -1,4 +1,5 @@
 #include "kernels/kernels.hpp"
+#include "core/density.hpp"
 
 namespace sph {
 
@@ -16,7 +17,7 @@ __global__ void update_elastic_kernel(
         return;
     }
 
-    const Real next_rho = rho * (1 - dt * trace(L));
+    const Real next_rho = integrate_density(rho,L,dt);
     const Real next_energy = energy[i] + dt * stress_power(old, L) / rho;
     const Sym3 next_stress = elastic_update(old, L, m.E, m.nu, dt);
     if (!finite(next_rho) || next_rho <= 0 || !finite(next_energy) || !finite(next_stress)) {
