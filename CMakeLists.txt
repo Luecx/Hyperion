@@ -28,6 +28,10 @@ add_executable(test_materials tests/test_materials.cpp)
 target_link_libraries(test_materials PRIVATE sph_headers)
 add_test(NAME materials COMMAND test_materials)
 
+add_executable(test_frames tests/test_frames.cpp)
+target_link_libraries(test_frames PRIVATE sph_headers)
+add_test(NAME frames COMMAND test_frames)
+
 if(SPH_ENABLE_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)

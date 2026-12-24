@@ -11,8 +11,17 @@ A data-oriented CUDA solver for classical solid SPH. The command-line entry poin
 
 Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math and reader tests.
 
-The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk]`.
+The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk] [--frames N]`.
 It defaults to 100 steps and no VTK output.
+
+    ./build/hyperion input.k --steps 1000 --output result.vtk --frames 11
+
+Multiple frames include the initial and final states, distributed as evenly
+as possible over integer steps. Frame filenames contain the step index, for
+example `result_000000.vtk` and `result_001000.vtk`. A single frame keeps
+the original final-only behavior and supplied filename. With `--frames` but
+no `--output`, the default filename is `output.vtk`. The maximum frame count
+is steps + 1. VTK writing time is reported separately from stepping time.
 
 The reader imports `*NODE`, `*ELEMENT_SPH` (including particle mass),
 `*PART`, `*MAT_ELASTIC`, `*MAT_JOHNSON_COOK`, and `*EOS_GRUNEISEN`
@@ -79,7 +88,7 @@ comparison focused on list reuse.
 
 Defaults: SPH_SKIN=0.1 (fraction of 2h), SPH_CHECK_EVERY=64,
 SPH_RENORMALIZE=1, SPH_REUSE=1, SPH_CACHE_GRADIENT=0, SPH_LOG_EVERY=100.
-VTK output is written only when `--output` is given.
+VTK output is written only when `--output` or `--frames` is given.
 
 The correction and weighted-stress launches are now separate for clarity.
 The spatial and physical discretization is otherwise unchanged. Floating-point

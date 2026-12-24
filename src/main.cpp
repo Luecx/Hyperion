@@ -1,4 +1,5 @@
 #include "io/keyword.hpp"
+#include "io/frames.hpp"
 #include "solver/solver.hpp"
 
 #include <algorithm>
@@ -11,12 +12,13 @@ int main(int argc, char** argv) try {
     using Clock = std::chrono::steady_clock;
 
     if (argc < 2 || std::string(argv[1]) == "--help") {
-        std::cout << "Usage: hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk]\n";
+        std::cout << "Usage: hyperion input.k [--steps N] [--h H] [--dt DT] [--output FILE.vtk] [--frames N]\n";
         return argc < 2 ? 1 : 0;
     }
 
     const std::string path = argv[1];
     int steps = 100;
+    int frames = 0;
     Real h = 0, dt = 0;
     std::string output;
 
@@ -28,6 +30,9 @@ int main(int argc, char** argv) try {
         if (option == "--steps") {
             steps = std::stoi(value, &end);
             if (end != value.size() || steps <= 0) throw std::invalid_argument("invalid step count");
+        } else if (option == "--frames") {
+            frames = std::stoi(value, &end);
+            if (end != value.size() || frames <= 0) throw std::invalid_argument("invalid frame count");
         } else if (option == "--h" || option == "--dt") {
             Real v = Real(std::stod(value, &end));
             if (end != value.size() || !finite(v) || v <= 0)
@@ -41,6 +46,10 @@ int main(int argc, char** argv) try {
         }
     }
 
+    if (frames > 0 && output.empty()) output = "output.vtk";
+    if (!output.empty() && frames == 0) frames = 1;
+    if (frames > 0) frame_step(steps, frames, 0); // validate before loading
+
     auto start = Clock::now();
     auto input = read_keyword(path, h, dt);
     auto loaded = Clock::now();
@@ -53,20 +62,39 @@ int main(int argc, char** argv) try {
               << "Particles: " << input.model.particles().size()
               << " | Materials: " << input.model.materials().size()
               << " | h: " << input.h << " | dt: " << input.dt
-              << " | Steps: " << steps << '\n'
+              << " | Steps: " << steps << " | VTK frames: " << frames << '\n'
               << "Read [s]: " << std::chrono::duration<double>(loaded-start).count() << std::endl;
 
     Solver solver(input.model, {input.h, input.dt});
     auto initialized = Clock::now();
-    solver.run(steps);
-    auto finished = Clock::now();
+    double stepping_seconds = 0, output_seconds = 0;
+    int completed = 0;
+    auto advance = [&](int target) {
+        if (target == completed) return;
+        auto t = Clock::now();
+        solver.run(target-completed);
+        stepping_seconds += std::chrono::duration<double>(Clock::now()-t).count();
+        completed = target;
+    };
 
-    double seconds = std::chrono::duration<double>(finished-initialized).count();
+    for (int frame=0; frame<frames; ++frame) {
+        advance(frame_step(steps,frames,frame));
+        auto filename = frame_path(output,steps,frames,frame);
+        auto t = Clock::now();
+        solver.write_vtk(filename);
+        const double seconds = std::chrono::duration<double>(Clock::now()-t).count();
+        output_seconds += seconds;
+        std::cout << "VTK " << frame+1 << "/" << frames << " | step " << completed
+                  << " | time " << double(completed)*double(input.dt)
+                  << " | " << filename << " | " << seconds << " s" << std::endl;
+    }
+    advance(steps);
+
     std::cout << "GPU initialization [s]: " << std::chrono::duration<double>(initialized-loaded).count()
-              << "\nStepping [s]: " << seconds
-              << "\nMean step [ms]: " << seconds*1000/steps << '\n';
+              << "\nStepping [s]: " << stepping_seconds
+              << "\nVTK output [s]: " << output_seconds
+              << "\nMean step [ms]: " << stepping_seconds*1000/steps << '\n';
 
-    if (!output.empty()) solver.write_vtk(output);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
