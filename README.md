@@ -151,3 +151,27 @@ both refer to the same positions. The sum is uncorrected; it may differ
 from material reference density at surfaces and interfaces and is not
 used for pressure, forces, or material integration. Normal runs allocate
 no density-sum field and launch no density-sum kernel.
+
+## Prescribed density-operator verification
+
+`test_density_formulations` evaluates independent alternatives on prescribed
+positions and velocities, not on a coupled force/material simulation:
+
+    cmake -S . -B build-cpu -DSPH_ENABLE_CUDA=OFF
+    cmake --build build-cpu -j --target test_density_formulations
+    ./build-cpu/test_density_formulations
+
+The columns are raw continuity integration, existing corrected continuity
+integration, direct kernel mass sum, and a candidate position functional
+`rho_ref * sum(x) / sum(X)` with a fixed reference-time normalization.
+The comparison covers uniform compression of a 9x9x9 lattice at its center,
+face and corner, reversal of that deformation, and separation/rejoining of
+two particles. The functional candidate is positive for positive mass and
+fixed h, reproduces the initial density exactly, and has no path dependence
+or runtime state transition. The finite-difference derivative is also tested.
+It does NOT eliminate changing support bias at free surfaces; its results
+are reported alongside the analytic homogeneous density. A positive and
+reversible position functional is not by itself a consistent coupled
+SPH discretization; corresponding pressure/force and energy operators
+would need independent verification. Production density integration is
+unchanged.

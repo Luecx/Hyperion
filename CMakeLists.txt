@@ -36,6 +36,10 @@ add_executable(test_trace tests/test_trace.cpp)
 target_link_libraries(test_trace PRIVATE sph_headers)
 add_test(NAME trace COMMAND test_trace)
 
+add_executable(test_density_formulations tests/test_density_formulations.cpp)
+target_link_libraries(test_density_formulations PRIVATE sph_headers)
+add_test(NAME density_formulations COMMAND test_density_formulations)
+
 if(SPH_ENABLE_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
