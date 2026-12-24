@@ -155,6 +155,23 @@ int main() try {
     bad.attempted_step=124;
     update_johnson_cook(bad,0,mat,1);
     require(read(bad.first_failure)[0].step==123,"first failure overwritten");
+    // A trace row survives an invalid material update and uses the stable ID.
+    bad.trace_index.resize_discard(1);
+    bad.trace_records.resize_discard(1);
+    SPH_CUDA(cudaMemset(bad.neighbor_offsets.data(),0,2*sizeof(Offset)));
+    SPH_CUDA(cudaMemset(bad.correction.data(),0,sizeof(Sym3)));
+    SPH_CUDA(cudaMemset(bad.error.data(),0,sizeof(int)));
+    SPH_CUDA(cudaMemset(bad.first_failure.data(),0,sizeof(FailureRecord)));
+    SPH_CUDA(cudaMemcpy(bad.accepted_steps.data(),&active,sizeof(active),cudaMemcpyHostToDevice));
+    find_trace_index(bad,0);
+    trace_before(bad,1,true);
+    update_johnson_cook(bad,0,mat,1);
+    trace_after(bad);
+    auto tr=read(bad.trace_records)[0];
+    require(tr.step==124 && tr.particle==0 && tr.density_before==1 &&
+        tr.density_after==1 && tr.correction_fallback && tr.active_neighbors==0 &&
+        tr.error_flags==invalid_state && trace(tr.gradient)==2,
+        "incorrect trace record on material failure");
     std::cout << "PASS: sparse grid, CSR vs brute force, permutation, moving and invalid coordinates\n";
     return 0;
 } catch(const std::exception& e) {

@@ -26,4 +26,9 @@ void update_material(Fields& f, Index id, ElasticMaterial m, Real dt);
 void update_johnson_cook(Fields& f, Index id, Material m, Real dt);
 void update_positions(Fields& f, Real dt, Real width, Vec3 origin, Real skin);
 
+// Optional debug tracing, disabled in normal runs.
+void find_trace_index(Fields& f, Index target);
+void trace_before(Fields& f, Real h, bool renormalize);
+void trace_after(Fields& f);
+
 } // namespace sph

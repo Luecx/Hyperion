@@ -120,3 +120,23 @@ sort/scan/select. The grid and simulation tests passed in both precisions under
 that harness with undefined-behavior checks enabled. This is a control-flow and
 numerical reference check only; it does not validate real CUDA compilation,
 parallel execution, memory ordering or GPU timings. Run CTest on the CUDA machine.
+
+## Particle trace (debug only)
+
+Set `SPH_TRACE_PARTICLE` to an internal, zero-based particle ID (the ID
+printed in the failure report and VTK). The solver writes one CSV row per
+active step through the first failing step, without writing VTK files.
+
+    SPH_TRACE_PARTICLE=0 SPH_TRACE_FILE=particle_trace.csv ./build/hyperion input.k --steps 100
+
+This records the pre-drift position, post-momentum velocity, density,
+specific energy, stress and history before/after material integration,
+buffered and nonzero-gradient neighbor counts, applied correction and
+velocity gradient, and a diagnostic recomputation of the moment matrix,
+fallback decision and uncorrected gradient. An error flag marks a row
+where a solver error was detected; its after-values can be partial.
+The particle lookup is refreshed after each spatial sort. Trace buffers
+are allocated only when enabled, and copied/written at existing dispatch
+boundaries before errors are reported. CSV output and the additional
+debug kernels affect timings; do not compare trace-enabled timings to
+normal benchmarks. Existing CSV files are overwritten.

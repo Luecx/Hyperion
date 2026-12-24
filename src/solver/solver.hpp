@@ -4,6 +4,7 @@
 #include "core/fields.hpp"
 #include "solver/profiling.hpp"
 #include <string>
+#include <fstream>
 
 namespace sph {
 
@@ -37,6 +38,9 @@ class Solver {
     bool header_written_ = false;
     uint64_t iteration_ = 0;
     Profiling timing_;
+    const int trace_particle_;
+    std::ofstream trace_file_;
+    std::vector<TraceRecord> trace_host_;
 
     // Numerical algorithm
     void rebuild_neighbors();
@@ -44,7 +48,8 @@ class Solver {
 
     // Dispatch, validation and monitoring
     void execute(int steps, bool report);
-    void check_errors() const;
+    void check_errors(bool sync = true) const;
+    void flush_trace(int accepted);
     void print_header() const;
     void print_report(int steps, double wall_ms, int rebuilds, float rebuild_ms) const;
 

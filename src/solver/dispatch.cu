@@ -1,12 +1,13 @@
 #include "solver/solver.hpp"
 #include "core/failure_report.hpp"
+#include "io/trace_csv.hpp"
 #include <chrono>
 #include <algorithm>
 
 namespace sph {
 
-void Solver::check_errors() const {
-    SPH_CUDA(cudaDeviceSynchronize());
+void Solver::check_errors(bool sync) const {
+    if (sync) SPH_CUDA(cudaDeviceSynchronize());
     int flags = 0;
     SPH_CUDA(cudaMemcpy(&flags, fields_.error.data(), sizeof(int), cudaMemcpyDeviceToHost));
     if (flags & (invalid_state | invalid_coordinate)) {
@@ -17,6 +18,23 @@ void Solver::check_errors() const {
     if (flags & invalid_coordinate) throw std::runtime_error("Morton coordinate range exceeded");
     if (flags & invalid_state) throw std::runtime_error("nonfinite or nonpositive physical state");
     if (flags & neighbor_mismatch) throw std::runtime_error("Verlet count/fill mismatch");
+}
+
+void Solver::flush_trace(int accepted) {
+    if (trace_particle_ < 0 || !accepted) return;
+    if (accepted < 0 || size_t(accepted) > trace_host_.size())
+        throw std::runtime_error("invalid trace batch count");
+    SPH_CUDA(cudaMemcpy(trace_host_.data(),fields_.trace_records.data(),
+        size_t(accepted)*sizeof(TraceRecord),cudaMemcpyDeviceToHost));
+    for (int i=0;i<accepted;++i) {
+        const auto& r=trace_host_[i];
+        if (r.step != iteration_+uint64_t(i)+1 || r.particle != Index(trace_particle_))
+            throw std::runtime_error("trace particle lookup or step mismatch");
+        trace_csv_row(trace_file_,r,config_.dt);
+        if (r.error_flags) break;
+    }
+    trace_file_.flush();
+    if (!trace_file_) throw std::runtime_error("failed writing particle trace");
 }
 
 void Solver::execute(int steps, bool report) {
@@ -59,9 +77,12 @@ void Solver::execute(int steps, bool report) {
                 iteration(logging && dispatch == remaining && j + 1 == dispatch);
             }
 
-            check_errors();
+            SPH_CUDA(cudaDeviceSynchronize());
             int accepted = 0, stale = 0;
             SPH_CUDA(cudaMemcpy(&accepted, fields_.accepted_steps.data(), sizeof(int), cudaMemcpyDeviceToHost));
+            // Preserve the record of the failing iteration before throwing.
+            flush_trace(accepted);
+            check_errors(false);
             SPH_CUDA(cudaMemcpy(&stale, fields_.rebuild_needed.data(), sizeof(int), cudaMemcpyDeviceToHost));
             if (accepted <= 0 || accepted > dispatch || (accepted < dispatch && !stale))
                 throw std::runtime_error("neighbor-list step accounting failed");

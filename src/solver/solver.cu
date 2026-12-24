@@ -1,5 +1,6 @@
 #include "solver/solver.hpp"
 #include "kernels/kernels.hpp"
+#include "io/trace_csv.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cerrno>
@@ -51,6 +52,7 @@ void upload(Field<T>& field, const std::vector<T>& values) {
 void Solver::rebuild_neighbors() {
     compute_keys(fields_, search_radius_, config_.grid_origin);
     sort_particles(fields_);
+    if (trace_particle_ >= 0) find_trace_index(fields_,Index(trace_particle_));
     build_grid(fields_, search_radius_, config_.grid_origin);
 
     count_neighbors(fields_, search_radius_);
@@ -76,6 +78,7 @@ void Solver::iteration(bool profile) {
 
     compute_kinematics(fields_, config_.h, cache_gradients_);
     mark(P::kinematics_end);
+    if (trace_particle_ >= 0) trace_before(fields_,config_.h,renormalize_);
 
     for (size_t i = 0; i < materials_.size(); ++i) {
         const auto& m = materials_[i];
@@ -87,6 +90,7 @@ void Solver::iteration(bool profile) {
     // Fuses the position update and neighbor validity check.
     update_positions(fields_, config_.dt, search_radius_, config_.grid_origin, skin_);
     mark(P::sample_end);
+    if (trace_particle_ >= 0) trace_after(fields_);
 }
 
 // ------------------------------------------------------------
@@ -103,7 +107,19 @@ Solver::Solver(const Model& model, Config config)
       skin_(reuse_ ? 2 * config_.h * env_skin() : Real(0)),
       search_radius_(2 * config_.h + skin_),
       dispatch_limit_(reuse_ ? env_integer("SPH_CHECK_EVERY", 64, 1, 1024) : 1),
-      log_every_(env_integer("SPH_LOG_EVERY", 100, 0, std::numeric_limits<int>::max())) {
+      log_every_(env_integer("SPH_LOG_EVERY", 100, 0, std::numeric_limits<int>::max())),
+      trace_particle_(env_integer("SPH_TRACE_PARTICLE", -1, -1, std::numeric_limits<int>::max())) {
+    if (trace_particle_ >= 0) {
+        if (size_t(trace_particle_) >= fields_.N)
+            throw std::invalid_argument("SPH_TRACE_PARTICLE outside internal particle ID range");
+        const char* path = std::getenv("SPH_TRACE_FILE");
+        trace_file_.open(path && *path ? path : "particle_trace.csv");
+        if (!trace_file_) throw std::runtime_error("could not open trace CSV");
+        trace_csv_header(trace_file_);
+        fields_.trace_index.resize_discard(1);
+        fields_.trace_records.resize_discard(dispatch_limit_);
+        trace_host_.resize(dispatch_limit_);
+    }
     if (!finite(search_radius_) || search_radius_ <= 0)
         throw std::invalid_argument("invalid neighbor search radius");
 

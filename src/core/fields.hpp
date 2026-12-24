@@ -3,6 +3,7 @@
 #include "core/field.hpp"
 #include "core/types.hpp"
 #include "core/failure.hpp"
+#include "core/trace.hpp"
 
 namespace sph {
 
@@ -82,6 +83,8 @@ struct Fields {
     Field<FailureRecord> first_failure {1};
     uint64_t attempted_step = 0; // host-side launch metadata
     Field<int>    fallback        {1};
+    Field<int>    trace_index     {0};
+    Field<TraceRecord> trace_records {0};
 
     explicit Fields(size_t n) : N(validate(n)) {}
 

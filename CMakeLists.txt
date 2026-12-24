@@ -32,6 +32,10 @@ add_executable(test_frames tests/test_frames.cpp)
 target_link_libraries(test_frames PRIVATE sph_headers)
 add_test(NAME frames COMMAND test_frames)
 
+add_executable(test_trace tests/test_trace.cpp)
+target_link_libraries(test_trace PRIVATE sph_headers)
+add_test(NAME trace COMMAND test_trace)
+
 if(SPH_ENABLE_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
@@ -47,6 +51,7 @@ if(SPH_ENABLE_CUDA)
         src/kernels/momentum.cu
         src/kernels/kinematics.cu
         src/kernels/integration.cu
+        src/kernels/trace.cu
         src/materials/elastic.cu
         src/materials/johnson_cook.cu
         src/io/vtk.cpp)
