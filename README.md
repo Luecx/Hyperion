@@ -21,7 +21,9 @@ as possible over integer steps. Frame filenames contain the step index, for
 example `result_000000.vtk` and `result_001000.vtk`. A single frame keeps
 the original final-only behavior and supplied filename. With `--frames` but
 no `--output`, the default filename is `output.vtk`. The maximum frame count
-is steps + 1. VTK writing time is reported separately from stepping time.
+is steps + 1. VTK files use the binary legacy POLYDATA format (big-endian
+payloads), without third-party I/O dependencies. The field names and file
+series layout are unchanged. VTK writing time is reported separately from stepping time.
 
 The reader imports `*NODE`, `*ELEMENT_SPH` (including particle mass),
 `*PART`, `*MAT_ELASTIC`, `*MAT_JOHNSON_COOK`, and `*EOS_GRUNEISEN`
