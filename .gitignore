@@ -1,0 +1,50 @@
+# Ignore everything by default.
+*
+
+# Root project files.
+!/.gitignore
+!/CMakeLists.txt
+!/README.md
+
+# Only C/C++/CUDA source and headers in these trees.
+!/src/
+!/src/**/
+!/src/**/*.c
+!/src/**/*.cc
+!/src/**/*.cpp
+!/src/**/*.cxx
+!/src/**/*.h
+!/src/**/*.hh
+!/src/**/*.hpp
+!/src/**/*.hxx
+!/src/**/*.cu
+!/src/**/*.cuh
+!/include/
+!/include/**/
+!/include/**/*.c
+!/include/**/*.cc
+!/include/**/*.cpp
+!/include/**/*.cxx
+!/include/**/*.h
+!/include/**/*.hh
+!/include/**/*.hpp
+!/include/**/*.hxx
+!/include/**/*.cu
+!/include/**/*.cuh
+!/tests/
+!/tests/**/
+!/tests/**/*.c
+!/tests/**/*.cc
+!/tests/**/*.cpp
+!/tests/**/*.cxx
+!/tests/**/*.h
+!/tests/**/*.hh
+!/tests/**/*.hpp
+!/tests/**/*.hxx
+!/tests/**/*.cu
+!/tests/**/*.cuh
+
+# Exclude generated build directories even inside source trees.
+**/build/
+**/build-*/
+**/CMakeFiles/
