@@ -34,20 +34,20 @@ const T* read(Field<T>& field) {
     return field.cpu();
 }
 
-// Particle i gets the id i, and everything except position and id is zero
+// Particle i gets the id i. Its material state is i, i + N, i + 2N, ...
+// Everything else is zero.
 void fill(Fields& f, const std::vector<Vec3>& position) {
     f.position.malloc_cpu();
     f.id.malloc_cpu();
-    Field<Real>& tags = f.add_state("test_state");
-    tags.malloc_cpu();
+    f.material_state.malloc_cpu();
     for (size_t i = 0; i < f.N; ++i) {
         f.position.cpu()[i] = position[i];
         f.id.cpu()[i]       = Index(i);
-        tags.cpu()[i]       = Real(i);
     }
+    for (size_t k = 0; k < f.material_state.size(); ++k) f.material_state.cpu()[k] = Real(k);
     f.position.sync_gpu();
     f.id.sync_gpu();
-    tags.sync_gpu();
+    f.material_state.sync_gpu();
 
     clear(f.velocity);
     clear(f.mass);
@@ -88,7 +88,7 @@ void test_field() {
     require(field.gpu() == address && field.size() == 80, "memory is not reused");
 }
 
-void test_search() {
+void test_search(int state_size) {
     std::vector<Vec3> p = {{0, 0, 0}, {-1, 0, 0}, {1, 0, 0}, {Real(-0.001), 0, 0}, {Real(0.999), 0, 0}, {0, 0, 0},
                            {Real(cell_bias - 1), 0, 0}, {Real(-cell_bias), 0, 0}};
     std::mt19937 rng(123);
@@ -99,7 +99,7 @@ void test_search() {
     }
 
     constexpr Real radius = 1;
-    Fields f(p.size());
+    Fields f(p.size(), state_size);
     CellGrid grid(f.N, {}, radius);
     ParticleOrder order(f.N);
     NeighborList list(f.N);
@@ -119,14 +119,15 @@ void test_search() {
 
         const Vec3*  position = read(f.position);
         const Index* id       = read(f.id);
-        const Real*  tags     = read(f.states.at("test_state"));
+        const Real*  state    = read(f.material_state);
         std::vector<Index> ordered(id, id + f.N);
         std::sort(ordered.begin(), ordered.end());
         for (size_t i = 0; i < f.N; ++i) {
             require(ordered[i] == i, "id permutation is not bijective");
             const Vec3 d = position[i] - p[id[i]];
             require(dot(d, d) == 0, "reordered particle mapping");
-            require(tags[i] == Real(id[i]), "registered state not reordered");
+            for (int k = 0; k < state_size; ++k)
+                require(state[k * f.N + i] == Real(k * f.N + id[i]), "material state not reordered");
         }
 
         const int  cells   = grid.count();
@@ -167,7 +168,7 @@ void test_search() {
 
 // A particle without neighbors gets a zero correction, which is no error
 void test_no_neighbors() {
-    Fields f(1);
+    Fields f(1, 0);
     fill(f, {{0, 0, 0}});
     set(f.mass, Real(1));
     set(f.density, Real(1));
@@ -189,7 +190,7 @@ int main() try {
     }
 
     test_field();
-    test_search();
+    for (int state_size : {0, 1, 3}) test_search(state_size);
     test_no_neighbors();
     std::cout << "PASS: fields, sparse grid, neighbors vs brute force, permutation, invalid coordinates\n";
     return 0;

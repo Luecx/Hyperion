@@ -11,8 +11,8 @@
 //   c       sound_speed        speed of sound                     yes
 //   s       deviator           stress without pressure            yes
 //   sigma   stress             total stress                       yes
-//   eps     plastic_strain     plastic strain                     yes
-//   D       damage             damage, from 0 to 1                yes
+//   eps     material_state     plastic strain                     yes
+//   D       material_state     damage, from 0 to 1                yes
 //   failed  failed             material has failed                yes
 //   B       correction         correction of the kernel gradient  computed
 //   S       weighted_stress    stress prepared for the forces     computed
@@ -146,6 +146,7 @@
 #include "solver/integration.h"
 #include "sph/forces.h"
 #include "sph/interactions.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace sph {
@@ -159,6 +160,13 @@ Config validate_config(Config c) {
     if (!(c.skin >= min_skin && c.skin <= max_skin) || c.log_every < 0)
         throw std::invalid_argument("invalid solver settings");
     return c;
+}
+
+// Every particle gets as many values as the largest material needs
+int max_state_size(const std::vector<Material>& materials) {
+    int size = 0;
+    for (const Material& m : materials) size = std::max(size, m.state_size());
+    return size;
 }
 
 // Sets all entries on the GPU to zero
@@ -248,7 +256,7 @@ void Solver::iteration() {
     // Energy first: its stress power uses the density before the update.
     update_energy(fields_, config_.dt);
     update_density(fields_, config_.dt);
-    pipeline_.run(fields_, config_.dt); // eos > spall > strength > damage
+    update_materials(fields_, materials_, config_.dt);
     assemble_stress(fields_);
     timing_.mark(P::material_end);
 
@@ -265,9 +273,8 @@ void Solver::iteration() {
 
 Solver::Solver(const Model& model, Config config)
     : config_(validate_config(config)),
-      materials_(model.materials()),
-      fields_(model.particles().size()),
-      pipeline_(fields_, materials_),
+      materials_(model.materials().size()),
+      fields_(model.particles().size(), max_state_size(model.materials())),
       skin_(config_.reuse ? 2 * config_.h * config_.skin : Real(0)),
       search_radius_(2 * config_.h + skin_),
       grid_(fields_.N, config_.grid_origin, search_radius_),
@@ -278,24 +285,25 @@ Solver::Solver(const Model& model, Config config)
 
     Fields& f = fields_;
 
+    materials_.malloc_cpu();
+    std::copy(model.materials().begin(), model.materials().end(), materials_.cpu());
+    materials_.sync_gpu();
+
     // Fill the CPU side of the initial state and copy it to the GPU
     f.position.malloc_cpu();
     f.velocity.malloc_cpu();
     f.mass.malloc_cpu();
     f.density.malloc_cpu();
-    f.energy.malloc_cpu();
     f.material.malloc_cpu();
     f.id.malloc_cpu();
 
     for (size_t i = 0; i < f.N; ++i) {
         const Particle& p = model.particles()[i];
-        const Material& material = materials_[p.material];
 
         f.position.cpu()[i] = p.position;
         f.velocity.cpu()[i] = p.velocity;
         f.mass.cpu()[i]     = p.mass;
-        f.density.cpu()[i]  = material.density();
-        f.energy.cpu()[i]   = material.initial_energy();
+        f.density.cpu()[i]  = materials_.cpu()[p.material].density();
         f.material.cpu()[i] = p.material;
         f.id.cpu()[i]       = Index(i);
     }
@@ -304,16 +312,18 @@ Solver::Solver(const Model& model, Config config)
     f.velocity.sync_gpu();
     f.mass.sync_gpu();
     f.density.sync_gpu();
-    f.energy.sync_gpu();
     f.material.sync_gpu();
     f.id.sync_gpu();
 
-    // Everything else starts at zero. The states of the material models already do.
+    // Everything else starts at zero. The material models set their start values themselves.
     clear(f.pressure);
     clear(f.sound_speed);
     clear(f.deviator);
     clear(f.stress);
     clear(f.failed);
+    clear(f.plastic_increment);
+    clear(f.energy);
+    if (f.state_size > 0) clear(f.material_state);
     clear(f.velocity_grad);
 
     // No error, and the neighbor list has to be built in the first step
@@ -321,8 +331,8 @@ Solver::Solver(const Model& model, Config config)
     f.status.cpu()[0] = SolverStatus{};
     f.status.sync_gpu();
 
-    // Initial pressure, sound speed and stress from the equation of state
-    pipeline_.run(f, config_.dt, Phase::eos);
+    // Energy, pressure, sound speed and state at the start, then the stress
+    init_materials(f, materials_);
     assemble_stress(f);
 
     // Checked here once, before the particles are sorted for the first time

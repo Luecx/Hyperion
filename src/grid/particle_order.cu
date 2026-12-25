@@ -29,7 +29,7 @@ __global__ void compute_keys_kernel(
 // Copies the value of each particle to its new place.
 //
 // in:  permutation  previous place of each sorted particle
-//      values       one value per particle, in the old order
+//      values       one or more values per particle, in the old order
 // out: sorted       the same values in the new order
 template<class T>
 __global__ void apply_order_kernel(
@@ -40,8 +40,12 @@ __global__ void apply_order_kernel(
     const int i = thread_index();
     if (i >= int(permutation.size())) return;
 
-    const int previous = permutation.gpu()[i];
-    sorted.gpu()[i] = values.gpu()[previous];
+    const int    previous = permutation.gpu()[i];
+    const size_t n        = permutation.size();
+
+    // More than one value per particle: the values of each kind are one block
+    for (size_t block = 0; block < values.size(); block += n)
+        sorted.gpu()[block + i] = values.gpu()[block + previous];
 }
 
 ParticleOrder::ParticleOrder(size_t particles)
@@ -94,7 +98,7 @@ void ParticleOrder::apply(
     Field<T>& values,
     Field<T>& buffer) const {
 
-    if (values.size() != permutation.size() || buffer.size() != permutation.size())
+    if (values.size() % permutation.size() != 0 || buffer.size() != values.size())
         throw std::invalid_argument("particle order: wrong number of particles");
 
     const int n = int(permutation.size());

@@ -1,6 +1,7 @@
 #include "solver/solver.h"
-#include <fstream>
 #include "io/vtk_binary.h"
+#include <algorithm>
+#include <fstream>
 
 namespace sph {
 
@@ -17,21 +18,19 @@ std::vector<ResultParticle> Solver::download() {
     f.id.sync_cpu();
     f.material.sync_cpu();
     f.failed.sync_cpu();
-    for (auto& entry : f.states) entry.second.sync_cpu();
-
-    // Null if no material model uses this state
-    auto state = [&](const char* name) -> const Real* {
-        const auto entry = f.states.find(name);
-        return entry == f.states.end() ? nullptr : entry->second.cpu();
-    };
-    const Real* plastic_strain = state(plastic_strain_state);
-    const Real* damage         = state(damage_state);
+    f.material_state.sync_cpu();
 
     std::vector<ResultParticle> result(f.N);
-    for (size_t i = 0; i < f.N; ++i)
+    for (size_t i = 0; i < f.N; ++i) {
+        const Material& m     = materials_.cpu()[f.material.cpu()[i]];
+        const State     state = {f.material_state.cpu() + i, int(f.N)};
+
+        const History history = {m.read_state("plastic_strain", state),
+                                 m.read_state("damage", state),
+                                 (f.failed.cpu()[i] & failed_spall) != 0};
         result[i] = {f.position.cpu()[i], f.velocity.cpu()[i], f.mass.cpu()[i], f.density.cpu()[i],
-                     f.energy.cpu()[i], f.stress.cpu()[i], f.id.cpu()[i], f.material.cpu()[i],
-                     read_history(plastic_strain, damage, f.failed.cpu(), int(i))};
+                     f.energy.cpu()[i], f.stress.cpu()[i], f.id.cpu()[i], f.material.cpu()[i], history};
+    }
     return result;
 }
 
@@ -40,12 +39,21 @@ void Solver::write_vtk(const std::string& path) {
     std::ofstream out(path, std::ios::binary);
     if (!out) throw std::runtime_error("could not open VTK output");
 
-    // States beyond the common history are written under their own name.
+    // Values beyond the common history are written under their own name.
     // download() has already copied them to the CPU.
     VtkScalars extra;
-    for (const auto& [name, state] : fields_.states)
-        if (name != plastic_strain_state && name != damage_state)
-            extra.emplace_back(name, std::vector<Real>(state.cpu(), state.cpu() + fields_.N));
+    for (size_t m = 0; m < materials_.size(); ++m)
+        for (const std::string& name : materials_.cpu()[m].state_names()) {
+            const auto same = [&](const auto& entry) { return entry.first == name; };
+            if (name == "plastic_strain" || name == "damage" || std::any_of(extra.begin(), extra.end(), same)) continue;
+
+            std::vector<Real> values;
+            for (size_t i = 0; i < fields_.N; ++i) {
+                const State state = {fields_.material_state.cpu() + i, int(fields_.N)};
+                values.push_back(materials_.cpu()[particles[i].material].read_state(name, state));
+            }
+            extra.emplace_back(name, std::move(values));
+        }
 
     write_vtk_binary(out, particles, extra);
     out.close();

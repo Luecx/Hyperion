@@ -12,6 +12,29 @@ add_library(sph_headers INTERFACE)
 target_include_directories(sph_headers INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
+# The materials use cuda::std::variant from CCCL, on the CPU as well. CCCL comes
+# with the CUDA toolkit since 12.5. Without a toolkit the headers are enough, for
+# example from "pip install nvidia-cuda-cccl": -DSPH_CCCL_INCLUDE_DIR=<path>
+if(SPH_ENABLE_CUDA)
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+else()
+    find_package(CUDAToolkit QUIET)
+endif()
+find_path(SPH_CCCL_INCLUDE_DIR cuda/std/variant
+    HINTS ${CUDAToolkit_INCLUDE_DIRS}
+    PATH_SUFFIXES cccl
+    DOC "Directory that contains cuda/std/variant")
+if(NOT SPH_CCCL_INCLUDE_DIR)
+    message(FATAL_ERROR "cuda/std/variant not found. Install CUDA 12.5 or newer, or set SPH_CCCL_INCLUDE_DIR.")
+endif()
+target_include_directories(sph_headers SYSTEM INTERFACE ${SPH_CCCL_INCLUDE_DIR})
+if(MSVC) # CCCL does not support the traditional preprocessor
+    target_compile_options(sph_headers INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:/Zc:preprocessor>
+        $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/Zc:preprocessor>)
+endif()
+
 if(SPH_DOUBLE)
     target_compile_definitions(sph_headers INTERFACE SPH_DOUBLE=1)
 endif()
@@ -45,9 +68,6 @@ target_link_libraries(test_vtk PRIVATE sph_headers)
 add_test(NAME vtk COMMAND test_vtk)
 
 if(SPH_ENABLE_CUDA)
-    enable_language(CUDA)
-    find_package(CUDAToolkit REQUIRED)
-
     add_library(sph STATIC
         src/solver/solver.cu
         src/solver/profiling.cpp
@@ -63,13 +83,7 @@ if(SPH_ENABLE_CUDA)
         src/sph/correction.cu
         src/sph/forces.cu
         src/sph/kinematics.cu
-        src/materials/pipeline.cu
-        src/materials/linear_eos.cu
-        src/materials/gruneisen.cu
-        src/materials/spall.cu
-        src/materials/linear_elastic.cu
-        src/materials/johnson_cook.cu
-        src/materials/johnson_cook_damage.cu
+        src/materials/material.cu
         src/io/vtk.cpp)
     target_link_libraries(sph PUBLIC sph_headers CUDA::cudart)
     set_target_properties(sph PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED YES)

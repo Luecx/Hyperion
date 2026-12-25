@@ -9,8 +9,10 @@
 
 namespace sph {
 
-// Adds the EOS model to a material once the part has paired both.
-using EosCard = std::function<void(Material&)>;
+// Adds the models of one card to a material. The part decides which cards belong
+// together, and the equation of state has to come first.
+using AddModels = std::function<void(Material&)>;
+struct MaterialCard { Real density; bool has_eos; AddModels add; };
 struct CardParser;
 
 // All data cards below one *MAT or *EOS keyword (comments removed).
@@ -42,7 +44,7 @@ struct CardBlock {
 // function and add it to the table in material_cards.cpp.
 struct CardParser {
     const char* keyword; // without _TITLE
-    void (*parse)(const CardBlock&, std::unordered_map<Id, Material>&, std::unordered_map<Id, EosCard>&);
+    void (*parse)(const CardBlock&, std::unordered_map<Id, MaterialCard>&, std::unordered_map<Id, AddModels>&);
 };
 
 // Null for keywords that are not material or EOS models.

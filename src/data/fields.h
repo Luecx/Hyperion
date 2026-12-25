@@ -2,9 +2,7 @@
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <map>
 #include <stdexcept>
-#include <string>
 #include "core/cuda.h"
 #include "data/field.h"
 #include "grid/particle_order.h"
@@ -15,11 +13,6 @@
 #include "math/vec3.h"
 
 namespace sph {
-
-// Names under which material models share state. Any other name works as well,
-// these are the ones shown in the output.
-inline constexpr const char* plastic_strain_state = "plastic_strain";
-inline constexpr const char* damage_state         = "damage";
 
 // Everything the CPU has to know after a time step. Kept together, so that one
 // small copy from the GPU is enough.
@@ -57,8 +50,11 @@ struct Fields {
     Field<Index> index_buffer     {N};
     Field<Byte>  byte_buffer      {N};
 
-    // State of the material models, one value per particle and sorted with them
-    std::map<std::string, Field<Real>> states;
+    // Values that the material models keep, state_size per particle. First the
+    // first value of all particles, then the second one, and so on.
+    const int    state_size;
+    Field<Real>  material_state   {N * size_t(state_size)};
+    Field<Real>  state_buffer     {N * size_t(state_size)};
 
     // Results of the particle interactions, overwritten in every step
     Field<Vec3>  acceleration     {N};  // from stress and viscosity
@@ -75,12 +71,13 @@ struct Fields {
     Field<SolverStatus> status    {1};
 
     // Allocates the GPU side of all fields
-    explicit Fields(size_t n) : N(checked(n)) {
+    Fields(size_t n, int material_state_size) : N(checked(n)), state_size(material_state_size) {
         malloc_gpu(position, velocity, mass, density, energy, pressure, sound_speed,
                    deviator, stress, failed, material, id);
         malloc_gpu(real_buffer, vec3_buffer, sym3_buffer, index_buffer, byte_buffer);
         malloc_gpu(acceleration, energy_rate, plastic_increment, velocity_grad, correction,
                    weighted_stress, reference_pos);
+        malloc_gpu(material_state, state_buffer);
         malloc_gpu(status);
     }
 
@@ -90,30 +87,19 @@ struct Fields {
     // Brings all persistent particle data into a new order. Everything that is
     // not listed here is computed again before it is used.
     void reorder(const ParticleOrder& order) {
-        order.apply(position,    vec3_buffer);
-        order.apply(velocity,    vec3_buffer);
-        order.apply(mass,        real_buffer);
-        order.apply(density,     real_buffer);
-        order.apply(energy,      real_buffer);
-        order.apply(pressure,    real_buffer);
-        order.apply(sound_speed, real_buffer);
-        order.apply(deviator,    sym3_buffer);
-        order.apply(stress,      sym3_buffer);
-        order.apply(failed,      byte_buffer);
-        order.apply(material,    index_buffer);
-        order.apply(id,          index_buffer);
-        for (auto& entry : states) order.apply(entry.second, real_buffer);
-    }
-
-    // Adds a state that starts at zero. Models that use the same name share it.
-    Field<Real>& add_state(const std::string& name) {
-        const auto [entry, created] = states.try_emplace(name, N);
-        Field<Real>& values = entry->second;
-        if (created) {
-            values.malloc_gpu();
-            SPH_CUDA(cudaMemset(values.gpu(), 0, N * sizeof(Real)));
-        }
-        return values;
+        order.apply(position,       vec3_buffer);
+        order.apply(velocity,       vec3_buffer);
+        order.apply(mass,           real_buffer);
+        order.apply(density,        real_buffer);
+        order.apply(energy,         real_buffer);
+        order.apply(pressure,       real_buffer);
+        order.apply(sound_speed,    real_buffer);
+        order.apply(deviator,       sym3_buffer);
+        order.apply(stress,         sym3_buffer);
+        order.apply(failed,         byte_buffer);
+        order.apply(material,       index_buffer);
+        order.apply(id,             index_buffer);
+        if (state_size > 0) order.apply(material_state, state_buffer);
     }
 
 private:

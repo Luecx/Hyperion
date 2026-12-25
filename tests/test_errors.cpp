@@ -1,4 +1,4 @@
-#include "materials/models.h"
+#include "materials/update.h"
 #include "solver/check_state.h"
 #include "solver/integration.h"
 #include "solver/solver.h"
@@ -63,33 +63,39 @@ std::string message(int step, const std::string& reason) {
 // Places between the kernels where a test can change a value
 enum class Stage { start, correction, forces, kinematics, density };
 
+// Place in the material state of a metal, which has the strength model first
+enum class StateValue { plastic_strain, damage };
+
 using Change = std::function<void(Fields&, Stage)>;
 
 struct Pair {
     static constexpr Real h  = 1;
     static constexpr Real dt = Real(0.01);
 
-    Fields           f{2};
-    CellGrid         grid{2, {}, 2 * h};
-    ParticleOrder    order{2};
-    NeighborList     list{2};
-    MaterialPipeline pipeline;
+    Fields          f;
+    CellGrid        grid{2, {}, 2 * h};
+    ParticleOrder   order{2};
+    NeighborList    list{2};
+    Field<Material> materials{1};
 
-    explicit Pair(const Material& material) : pipeline(f, {material}) {
+    explicit Pair(const Material& material) : f(2, material.state_size()) {
+        set(materials, material);
         set(f.position, Vec3{});
         set_first(f.position, {Real(0.5), 0, 0});
         set(f.velocity, Vec3{});
         set(f.mass, Real(1));
         set(f.density, material.density());
-        set(f.energy, material.initial_energy());
         set(f.pressure, Real(0));
         set(f.sound_speed, Real(0));
         set(f.deviator, Sym3{});
         set(f.stress, Sym3{});
+        set(f.velocity_grad, Mat3{});
+        set(f.plastic_increment, Real(0));
         set(f.failed, Byte(0));
         set(f.material, Index(0));
         set(f.id, Index(7));
         set(f.status, SolverStatus{});
+        init_materials(f, materials);
 
         order.compute(f.position, grid);
         f.reorder(order);
@@ -112,7 +118,7 @@ struct Pair {
         update_energy(f, dt);
         update_density(f, dt);
         change(f, Stage::density);
-        pipeline.run(f, dt);
+        update_materials(f, materials, dt);
         assemble_stress(f);
         update_positions(f, dt, 1);
         check_state(f, grid, 5);
@@ -132,8 +138,13 @@ Change at(Stage stage, Field<T> Fields::*field, T value) {
     return [=](Fields& f, Stage now) { if (now == stage) set_first(f.*field, value); };
 }
 
-Change at(Stage stage, const char* state, Real value) {
-    return [=](Fields& f, Stage now) { if (now == stage) set_first(f.states.at(state), value); };
+Change at(Stage stage, StateValue state, Real value) {
+    return [=](Fields& f, Stage now) {
+        if (now != stage) return;
+        f.material_state.sync_cpu();
+        f.material_state.cpu()[size_t(state) * f.N] = value;
+        f.material_state.sync_gpu();
+    };
 }
 
 Change both(Change a, Change b) {
@@ -154,7 +165,7 @@ void approach(Fields& f) {
 
 // Every quantity on its own, with each kind of invalid value
 void test_check_state() {
-    const Material fluid = Material(1).use(LinearEos{1});
+    const Material fluid = Material(1).add(LinearEos{1});
     const Sym3 unit = Sym3::identity();
     struct Case { std::string reason; std::function<void(Fields&)> change; };
     std::vector<Case> cases = {
@@ -196,11 +207,11 @@ void test_step() {
     JohnsonCookDamage brittle = damage;
     brittle.D1 = Real(1e-6); brittle.D2 = 0;
 
-    const Material fluid   = Material(1).use(eos).use(SpallCutoff{-1});
-    const Material linear  = Material(1).use(LinearEos{1}).use(SpallCutoff{-1});
-    const Material elastic = Material(1).use(LinearEos{1}).use(LinearElastic{1});
-    const Material metal   = Material(1).use(eos).use(SpallCutoff{-1}).use(strength).use(damage);
-    const Material glass   = Material(1).use(eos).use(SpallCutoff{-1}).use(strength).use(brittle);
+    const Material fluid   = Material(1).add(eos).add(SpallCutoff{-1});
+    const Material linear  = Material(1).add(LinearEos{1}).add(SpallCutoff{-1});
+    const Material elastic = Material(1).add(LinearEos{1}).add(LinearElastic{1});
+    const Material metal   = Material(1).add(eos).add(SpallCutoff{-1}).add(strength).add(damage);
+    const Material glass   = Material(1).add(eos).add(SpallCutoff{-1}).add(strength).add(brittle);
 
     const Real big  = max_real;
     const Real tiny = std::numeric_limits<Real>::min() / 1000; // mass / density is infinite
@@ -257,15 +268,15 @@ void test_step() {
     for (const Material& m : {metal, glass}) {
         expect("old deviator",            m, stress, at(Stage::density, &Fields::deviator, nan_sym));
         expect("trial stress",            m, stress, at(Stage::density, &Fields::velocity_grad, shear * big));
-        expect("negative plastic strain", m, stress, at(Stage::density, plastic_strain_state, -1));
-        expect("plastic strain NaN",      m, stress, at(Stage::density, plastic_strain_state, nan_real));
-        expect("plastic strain infinite", m, stress, at(Stage::density, plastic_strain_state, infinite));
+        expect("negative plastic strain", m, stress, at(Stage::density, StateValue::plastic_strain, -1));
+        expect("plastic strain NaN",      m, stress, at(Stage::density, StateValue::plastic_strain, nan_real));
+        expect("plastic strain infinite", m, stress, at(Stage::density, StateValue::plastic_strain, infinite));
 
         // Damage, without and with plastic flow in this step
         for (Real d : {Real(-1), nan_real, infinite}) {
-            expect("damage",              m, stress, at(Stage::density, damage_state, d));
+            expect("damage",              m, stress, at(Stage::density, StateValue::damage, d));
             expect("damage with flow",    m, stress, both(
-                at(Stage::density, damage_state, d), at(Stage::density, &Fields::velocity_grad, shear)));
+                at(Stage::density, StateValue::damage, d), at(Stage::density, &Fields::velocity_grad, shear)));
         }
     }
 
@@ -273,8 +284,8 @@ void test_step() {
     // brittle material would fail completely and set the stress to zero.
     JohnsonCook overflow = strength;
     overflow.B = big;
-    expect("flow stress", Material(1).use(eos).use(overflow).use(brittle), stress, both(
-        at(Stage::density, plastic_strain_state, Real(100)), at(Stage::density, &Fields::velocity_grad, shear)));
+    expect("flow stress", Material(1).add(eos).add(overflow).add(brittle), stress, both(
+        at(Stage::density, StateValue::plastic_strain, Real(100)), at(Stage::density, &Fields::velocity_grad, shear)));
 
     // Molten material flows without stress, where the fracture strain with D3 != 0
     // is not defined
@@ -313,13 +324,13 @@ void test_messages() {
 
     // Invalid from the beginning
     Model outside;
-    outside.add_material(Material(1).use(LinearEos{1}));
+    outside.add_material(Material(1).add(LinearEos{1}));
     outside.add_particle({{0, 0, 0}, {}, 1, 0});
     outside.add_particle({{2 * edge, 0, 0}, {}, 1, 0});
     require(message_of(outside, config, 1) == "step 0, particle 1: position outside the grid", "initial position");
 
     Model hot;
-    hot.add_material(Material(1).use(Gruneisen{1, 1, 0, 0, max_real, 0, max_real}));
+    hot.add_material(Material(1).add(Gruneisen{1, 1, 0, 0, max_real, 0, max_real}));
     hot.add_particle({{0, 0, 0}, {}, 1, 0});
     require(message_of(hot, config, 1).find("step 0, particle 0: nonfinite stress") == 0, "initial stress");
 
@@ -328,7 +339,7 @@ void test_messages() {
         config.reuse = reuse;
         const Real limit = reuse ? edge : cell_bias * 2 * config.h;
         Model leaving;
-        leaving.add_material(Material(1).use(LinearEos{1}));
+        leaving.add_material(Material(1).add(LinearEos{1}));
         leaving.add_particle({{0, 0, 0}, {}, 1, 0});
         leaving.add_particle({{limit - 1000, 0, 0}, {400, 0, 0}, 1, 0});
         require(message_of(leaving, config, 2).empty(), "error before the particle has left");

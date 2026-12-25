@@ -1,15 +1,11 @@
 #include "io/material_cards.h"
 #include "model.h"
-#include "materials/gruneisen.h"
-#include "materials/johnson_cook.h"
-#include "materials/johnson_cook_damage.h"
-#include "materials/spall.h"
 
 namespace sph {
 namespace {
 
-using Materials = std::unordered_map<Id, Material>;
-using EosCards = std::unordered_map<Id, EosCard>;
+using Materials = std::unordered_map<Id, MaterialCard>;
+using EosCards = std::unordered_map<Id, AddModels>;
 constexpr std::array<int, 8> eight{10,10,10,10,10,10,10,10};
 constexpr std::array<int, 4> four{10,10,10,10};
 
@@ -18,7 +14,8 @@ void elastic(const CardBlock& block, Materials& materials, EosCards&) {
         return std::make_pair(id_value(a[0]),
             ElasticMaterial{real_value(a[1]), real_value(a[2]), real_value(a[3])});
     });
-    if (!materials.emplace(card.first, card.second).second)
+    const Material m = card.second;
+    if (!materials.emplace(card.first, MaterialCard{card.second.density, true, [m](Material& out) { out = m; }}).second)
         throw std::invalid_argument("duplicate material ID");
 }
 
@@ -67,15 +64,18 @@ void johnson_cook(const CardBlock& block, Materials& materials, EosCards&) {
         return 0;
     });
 
-    Material m(density);
-    m.use(strength).use(spall);
     // All-zero constants mean no damage model.
-    if (damage.D1!=0 || damage.D2!=0 || damage.D3!=0 || damage.D4!=0 || damage.D5!=0) {
-        damage.reference_rate = strength.reference_rate;
-        damage.thermal = strength.thermal;
-        m.use(damage);
-    }
-    if (!materials.emplace(id, m).second) throw std::invalid_argument("duplicate material ID");
+    const bool damaged = damage.D1!=0 || damage.D2!=0 || damage.D3!=0 || damage.D4!=0 || damage.D5!=0;
+    damage.reference_rate = strength.reference_rate;
+    damage.thermal = strength.thermal;
+
+    const auto add = [=](Material& m) {
+        m.add(spall).add(strength);
+        if (damaged) m.add(damage);
+    };
+    Material check(density);
+    add(check); // reports invalid parameters with the line of this card
+    if (!materials.emplace(id, MaterialCard{density, false, add}).second) throw std::invalid_argument("duplicate material ID");
 }
 
 void gruneisen(const CardBlock& block, Materials&, EosCards& cards) {
@@ -84,7 +84,7 @@ void gruneisen(const CardBlock& block, Materials&, EosCards& cards) {
             real_value(a[3]),real_value(a[4]),real_value(a[5]),real_value(a[6]),real_value(a[7])});
     });
     const Gruneisen eos = card.second;
-    if (!cards.emplace(card.first, [eos](Material& m) { m.use(eos); }).second)
+    if (!cards.emplace(card.first, [eos](Material& m) { m.add(eos); }).second)
         throw std::invalid_argument("duplicate EOS ID");
     if (block.rows() > 1)
         block.read(1, std::array<int,1>{10}, [](const auto& a) {

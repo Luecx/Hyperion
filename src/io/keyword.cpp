@@ -40,8 +40,8 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
     std::unordered_map<Id, Vec3> initial_velocities;
     std::vector<Element> elements;
     std::unordered_map<Id, Part> parts;
-    std::unordered_map<Id, Material> material_cards;
-    std::unordered_map<Id, EosCard> eos_cards;
+    std::unordered_map<Id, MaterialCard> material_cards;
+    std::unordered_map<Id, AddModels> eos_cards;
     CardBlock block; // cards of the current *MAT or *EOS keyword
     auto finish_block = [&] {
         if (block.parser) {
@@ -151,8 +151,8 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
             const auto card = material_cards.find(key.material);
             if (card == material_cards.end())
                 throw std::runtime_error("missing supported material " + std::to_string(key.material));
-            Material m = card->second;
-            if (m.has(Phase::eos)) {
+            Material m(card->second.density);
+            if (card->second.has_eos) {
                 if (key.eos != 0) throw std::runtime_error("material does not accept a separate EOS");
             } else {
                 const auto eos = eos_cards.find(key.eos);
@@ -160,6 +160,7 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
                     throw std::runtime_error("missing EOS for material " + std::to_string(key.material));
                 eos->second(m);
             }
+            card->second.add(m);
             const Index index = model.add_material(m);
             material = solver_material.emplace(key,index).first;
         }
