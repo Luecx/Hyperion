@@ -1,20 +1,25 @@
 #pragma once
-
+#include <array>
 #include <math.h>
-#include "materials/material.h"
+#include <stdexcept>
+#include "materials/material_point.h"
+#include "math/finite.h"
 
 namespace sph {
 
 // Mie-Gruneisen EOS (LS-DYNA EOS type 4). Compression-positive pressure.
 // The solver stores specific internal energy; the EOS uses energy per initial volume.
 struct Gruneisen {
-    static constexpr Phase phase = Phase::eos;
-    static constexpr const char* name = "gruneisen";
+    static constexpr int state_size = 0;
+    static constexpr std::array<const char*, state_size> state_names{}; // for the output
+
+    SPH_HD void init(const MaterialPoint& p, State state) const;
+    SPH_HD void update(const MaterialPoint& p, State state) const;
+
     Real c{}, s1{}, s2{}, s3{};
     Real gamma0{}, a{};
     Real e0{}; // initial energy per reference volume
 
-    Real initial_energy(Real density) const { return e0/density; }
     void validate() const {
         for (Real v : {c,s1,s2,s3,gamma0,a,e0})
             if (!finite(v)) throw std::invalid_argument("nonfinite Gruneisen parameter");
@@ -63,6 +68,15 @@ SPH_HD inline void gruneisen_pressure(
     if (!finite(p) || !finite(c)) return;
     pressure = p;
     sound_speed = c;
+}
+
+SPH_HD inline void Gruneisen::init(const MaterialPoint& p, State state) const {
+    p.energy = e0 / p.reference_density;
+    update(p, state);
+}
+
+SPH_HD inline void Gruneisen::update(const MaterialPoint& p, State) const {
+    gruneisen_pressure(*this, p.reference_density, p.density, p.energy, p.pressure, p.sound_speed);
 }
 
 } // namespace sph

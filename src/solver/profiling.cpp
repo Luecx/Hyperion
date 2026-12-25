@@ -16,8 +16,7 @@ void Solver::print_header() {
               << " | dt=" << config_.dt << " | h=" << config_.h << '\n'
               << "Neighbors: " << (config_.reuse ? "buffered CSR" : "CSR rebuilt every step")
               << " | skin=" << skin_ << '\n'
-              << "Material steps: " << pipeline_.description()
-              << " | viscosity alpha=" << config_.viscosity.alpha << " beta=" << config_.viscosity.beta << '\n'
+              << "Viscosity alpha=" << config_.viscosity.alpha << " beta=" << config_.viscosity.beta << '\n'
               << "Timings [ms]: avg = interval average; stages = last step; rebuild_ms = total setup in interval.\n"
               << setw(10) << "step" << setw(13) << "time" << setw(9) << "cells"
               << setw(10) << "nbrs/pt" << setw(10) << "rebuilds" << setw(13) << "rebuild_ms"

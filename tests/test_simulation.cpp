@@ -1,5 +1,4 @@
 #include "solver/solver.h"
-#include "materials/models.h"
 #include <cuda_runtime_api.h>
 #include <stdexcept>
 #include <iostream>
@@ -57,9 +56,8 @@ int main() try {
     jc.C=Real(0.02); jc.m=1; jc.reference_rate=1; jc.thermal={2,1000,300};
     JohnsonCookDamage damage{};
     damage.D1=Real(2.5); damage.reference_rate=1; damage.thermal=jc.thermal;
-    // The order of use() must not matter.
-    Index jc_id=plastic.add_material(Material(1).use(damage).use(jc).use(SpallCutoff{-3})
-        .use(Gruneisen{2,Real(1.2),0,0,Real(1.5),0,0}));
+    Index jc_id=plastic.add_material(Material(1).add(Gruneisen{2,Real(1.2),0,0,Real(1.5),0,0})
+        .add(SpallCutoff{-3}).add(jc).add(damage));
     for(int i=0;i<125;++i) {
         Vec3 x{dx*(i%5),dx*((i/5)%5),dx*(i/25)};
         plastic.add_particle({x,{x.y(),0,0},dx*dx*dx,jc_id});

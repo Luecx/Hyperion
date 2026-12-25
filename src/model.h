@@ -3,8 +3,6 @@
 #include "math/ints.h"
 #include "math/vec3.h"
 #include "materials/material.h"
-#include "materials/linear_eos.h"
-#include "materials/linear_elastic.h"
 #include <vector>
 #include <stdexcept>
 #include <limits>
@@ -16,7 +14,7 @@ struct ElasticMaterial {
         if(!finite(E)||!finite(nu)||E<=0||nu<=-1||nu>=Real(0.5))
             throw std::invalid_argument("invalid elastic material");
         Material m(density);
-        m.use(LinearEos{E/(3*(1-2*nu))}).use(LinearElastic{E/(2*(1+nu))});
+        m.add(LinearEos{E/(3*(1-2*nu))}).add(LinearElastic{E/(2*(1+nu))});
         return m;
     }
 };
@@ -27,7 +25,6 @@ class Model {
 public:
     Index add_material(ElasticMaterial m) { return add_material(Material(m)); }
     Index add_material(const Material& m) {
-        m.validate();
         if(materials_.size()>=size_t(std::numeric_limits<Index>::max())) throw std::length_error("too many materials");
         materials_.push_back(m); return Index(materials_.size()-1);
     }

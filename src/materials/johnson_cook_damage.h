@@ -1,7 +1,13 @@
 #pragma once
-
+#include <array>
 #include <math.h>
+#include <stdexcept>
+#include "materials/deviator.h"
+#include "materials/history.h"
 #include "materials/johnson_cook.h"
+#include "materials/material_point.h"
+#include "materials/thermal.h"
+#include "math/finite.h"
 
 namespace sph {
 
@@ -9,8 +15,12 @@ namespace sph {
 // particle keeps mass and pressure and stops carrying shear.
 // Works with any strength model that reports its plastic strain increment.
 struct JohnsonCookDamage {
-    static constexpr Phase phase = Phase::damage;
-    static constexpr const char* name = "johnson_cook_damage";
+    static constexpr int state_size = 1;
+    static constexpr std::array<const char*, state_size> state_names{"damage"}; // for the output
+
+    SPH_HD void init(const MaterialPoint& p, State state) const;
+    SPH_HD void update(const MaterialPoint& p, State state) const;
+
     Real D1{}, D2{}, D3{}, D4{}, D5{};
     Real minimum_fracture_strain{Real(1e-6)};
     Real reference_rate{};
@@ -50,6 +60,27 @@ SPH_HD inline void johnson_cook_damage_update(
     if (!finite(fracture)) return;
     if (fracture < m.minimum_fracture_strain) fracture = m.minimum_fracture_strain;
     damage = clamp_unit(old + plastic_increment/fracture);
+}
+
+SPH_HD inline void JohnsonCookDamage::init(const MaterialPoint&, State state) const {
+    state[0] = 0;
+}
+
+// Needs pressure, deviator and plastic strain of this step, so it has to come
+// after the equation of state and the strength model.
+SPH_HD inline void JohnsonCookDamage::update(const MaterialPoint& p, State state) const {
+    if (p.failed) return;
+
+    Real& damage = state[0];
+    johnson_cook_damage_update(*this, p.dt, p.pressure, p.energy, p.deviator, p.plastic_increment, damage);
+
+    // check_state() does not see the damage, so an invalid one goes into the stress
+    if (!finite(damage)) {
+        p.deviator = p.deviator * nan_real;
+    } else if (damage >= 1) {
+        p.failed |= failed_damage;
+        p.deviator = Sym3{};
+    }
 }
 
 } // namespace sph

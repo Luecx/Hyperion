@@ -7,7 +7,7 @@
 #include "grid/neighbor_list.h"
 #include "grid/particle_order.h"
 #include "materials/history.h"
-#include "materials/pipeline.h"
+#include "materials/update.h"
 #include "solver/profiling.h"
 #include <chrono>
 #include <string>
@@ -24,9 +24,8 @@ struct ResultParticle {
 
 class Solver {
     Config config_;
-    std::vector<Material> materials_;
+    Field<Material> materials_;
     Fields fields_;
-    MaterialPipeline pipeline_;
     const Real skin_;
     const Real search_radius_;
     CellGrid grid_;

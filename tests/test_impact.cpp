@@ -1,7 +1,6 @@
 // Symmetric aluminium plate impact at 6 km/s against the exact Hugoniot state.
 // Units: mm, us, mg, GPa. The centre is read before lateral release arrives.
 #include "solver/solver.h"
-#include "materials/models.h"
 #include <cmath>
 #include <iostream>
 
@@ -26,8 +25,8 @@ int main() try {
     jc.reference_rate=Real(1e-6); jc.thermal={Real(8.85e-4),925,293};
 
     Model model;
-    const Index metal = model.add_material(Material(rho0).use(eos).use(SpallCutoff{Real(-1.2)}).use(jc));
-    const Index fluid = model.add_material(Material(rho0).use(eos)); // no deviatoric part
+    const Index metal = model.add_material(Material(rho0).add(eos).add(SpallCutoff{Real(-1.2)}).add(jc));
+    const Index fluid = model.add_material(Material(rho0).add(eos)); // no deviatoric part
     const int half = 20, width = 36;
     for (int i=-half; i<half; ++i)
         for (int j=0; j<width; ++j)

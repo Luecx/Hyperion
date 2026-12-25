@@ -11,6 +11,13 @@ A data-oriented CUDA solver for classical solid SPH. The command-line entry poin
 
 Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math and reader tests.
 
+The materials use `cuda::std::variant`, which needs CUDA 12.5 or newer (CCCL 2.4).
+The CPU tests need these headers as well, but no GPU and no compiler from NVIDIA.
+CMake finds them in an installed toolkit. Without one, get only the headers:
+
+    pip install --target cccl nvidia-cuda-cccl
+    cmake -S . -B build-cpu -DSPH_ENABLE_CUDA=OFF -DSPH_CCCL_INCLUDE_DIR=$PWD/cccl/nvidia/cu13/include/cccl
+
 The input file is required. `--help` lists all options:
 
 | Option | Default | Meaning |
@@ -82,8 +89,8 @@ FIELDS
   c       sound_speed        speed of sound                     yes
   s       deviator           stress without pressure            yes
   sigma   stress             total stress                       yes
-  eps     plastic_strain     plastic strain                     yes
-  D       damage             damage, from 0 to 1                yes
+  eps     material_state     plastic strain                     yes
+  D       material_state     damage, from 0 to 1                yes
   failed  failed             material has failed                yes
   B       correction         correction of the kernel gradient  computed
   S       weighted_stress    stress prepared for the forces     computed
@@ -212,30 +219,45 @@ ONE TIME STEP                             (*) loop over the neighbors j
       +--> next time step
 ```
 
-## Material pipeline
+## Materials
 
-A material is a density plus a set of independent models, chosen at runtime:
+A material is a density and a list of models, put together at runtime:
 
-    Material(rho).use(Gruneisen{...}).use(SpallCutoff{...}).use(JohnsonCook{...}).use(JohnsonCookDamage{...})
-    Material(rho).use(Gruneisen{...})   // no deviatoric stress
+    Material(rho).add(Gruneisen{...}).add(SpallCutoff{...}).add(JohnsonCook{...}).add(JohnsonCookDamage{...})
+    Material(rho).add(Gruneisen{...})   // no deviatoric stress
 
-Each model is its own kernel. It reads and writes fields and knows no other
-model. The linear EOS reads the velocity gradient instead of `energy`.
+Every model has the same three things:
 
-The order of phases is fixed because it is physical; the order of `use()` calls
-is irrelevant. A material has at most one model per phase, needs an EOS, and
-damage needs strength. Materials without a strength model keep a zero deviator.
-There is one launch per model, not per material: parameters are in a
-table indexed by material ID. Models no material uses are not launched.
+    static constexpr int state_size;                              // values it keeps per particle
+    SPH_HD void init  (const MaterialPoint& p, State state) const; // start values
+    SPH_HD void update(const MaterialPoint& p, State state) const; // one time step
+
+`MaterialPoint` holds references to everything a model can read or change in one
+particle, for example density, pressure and deviator. `State` holds the values that
+only this model keeps, for example the plastic strain.
+
+There is one kernel, `src/materials/material.cu`. For each particle it runs the
+models of its material in the order in which they were added. Each model sees the
+results of the ones before it, so the order matters:
+
+1. equation of state
+2. spall
+3. strength
+4. damage
+
+**The order is not checked.** Neither is a missing or a second equation of state.
+A wrong list runs, but computes something wrong. The keyword reader always uses the
+order above. Without a strength model the deviator stays zero.
+
+Each particle gets as many state values as the largest material needs. They are
+sorted with the particles and written to VTK under the names in `state_names`.
 
 To add a model:
 
-1. `src/materials/my_model.h`: parameter struct (`phase`, `name`, `validate`) and its law as a host/device function.
-2. `src/materials/my_model.cu`: the kernel and `launch`; list the file in `CMakeLists.txt`.
-3. `src/materials/models.h`: declare `launch`; optionally `register_state` with `f.add_state("name")`.
-   Registered state is zero-initialized, sorted with the particles and written to VTK.
-4. `src/materials/pipeline.cu`: one `add<MyModel>` line.
-5. Optional: a parse function in the table of `src/io/material_cards.cpp`.
+1. `src/materials/my_model.h`: a struct with its parameters, `state_size`, `state_names`,
+   `init`, `update` and `validate`, which throws if a parameter is invalid.
+2. `src/materials/material.h`: include the header and add the name to `MaterialModel`.
+3. Optional: a parse function in the table of `src/io/material_cards.cpp`.
 
 ## Artificial viscosity
 
@@ -258,9 +280,10 @@ compares a 6 km/s aluminium plate impact with the exact Hugoniot state.
 - `src/solver/solver.cu`: main loop, rebuild sequence, physical step sequence, one-time initialization.
 - `src/solver/integration_*.cu`: velocity, energy, density, total stress and position, one kernel per file.
 - `src/solver/check_state.cu`: the only check for invalid particles, once per step, with all error codes and messages.
-- `src/materials/material.h`: phases and runtime material definition.
-- `src/materials/pipeline.{h,cu}`: builds and runs the ordered material steps.
-- `src/materials/<model>.{h,cu}`: one law and its kernel per model.
+- `src/materials/material_point.h`: what a model can see of one particle, and its own state.
+- `src/materials/material.h`: the list of all models, and the material as a list of models.
+- `src/materials/material.cu`: the one kernel that runs all materials.
+- `src/materials/<model>.h`: one law per model.
 - `src/cli/argparse.h`: small command line parser.
 - `src/cli/config.{h,cpp}`: `Config` with all settings and the options that fill it.
 - `src/io/keyword.cpp`: geometry, masses and part-to-material/EOS association.

@@ -1,17 +1,23 @@
 #pragma once
-
+#include <array>
 #include <math.h>
+#include <stdexcept>
 #include "materials/deviator.h"
-#include "materials/material.h"
+#include "materials/material_point.h"
 #include "materials/thermal.h"
+#include "math/finite.h"
 
 namespace sph {
 
 // Log-linear, viscoplastic Johnson-Cook strength law (VP=1, RATEOP=0).
 // Knows neither the equation of state nor the damage model.
 struct JohnsonCook {
-    static constexpr Phase phase = Phase::strength;
-    static constexpr const char* name = "johnson_cook";
+    static constexpr int state_size = 1;
+    static constexpr std::array<const char*, state_size> state_names{"plastic_strain"}; // for the output
+
+    SPH_HD void init(const MaterialPoint& p, State state) const;
+    SPH_HD void update(const MaterialPoint& p, State state) const;
+
     Real shear{};
     Real A{}, B{}, n{}, C{}, m{};
     Real reference_rate{};
@@ -85,6 +91,21 @@ SPH_HD inline void johnson_cook_update(
     stress = result;
     plastic_strain += increment;
     plastic_increment = increment;
+}
+
+SPH_HD inline void JohnsonCook::init(const MaterialPoint&, State state) const {
+    state[0] = 0;
+}
+
+// Needs the energy. Sets the deviator and the plastic strain of this step.
+SPH_HD inline void JohnsonCook::update(const MaterialPoint& p, State state) const {
+    // A failed particle carries no shear and does not deform plastically
+    if (p.failed) {
+        p.deviator          = Sym3{};
+        p.plastic_increment = 0;
+        return;
+    }
+    johnson_cook_update(*this, p.velocity_grad, p.dt, p.energy, p.deviator, state[0], p.plastic_increment);
 }
 
 } // namespace sph

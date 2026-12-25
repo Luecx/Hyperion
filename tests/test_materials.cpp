@@ -1,17 +1,14 @@
 #include "math/kernel.h"
 #include "sph/viscosity.h"
-#include "materials/gruneisen.h"
-#include "materials/johnson_cook.h"
-#include "materials/johnson_cook_damage.h"
-#include "materials/linear_elastic.h"
-#include "materials/linear_eos.h"
-#include "materials/spall.h"
+#include "materials/material.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace sph;
 
@@ -30,6 +27,96 @@ bool rejects(F f) {
 }
 
 bool invalid(Real v) { return v != v; }
+
+// One particle outside the solver, with its state between those of two others
+struct Point {
+    static constexpr int stride = 3;
+    static constexpr Real untouched = -7;
+
+    Mat3 L{};
+    Real density=1, energy=-1, pressure=0, sound_speed=0, plastic_increment=0;
+    Sym3 deviator{};
+    Byte failed=0;
+    std::vector<Real> values;
+
+    explicit Point(const Material& m) : values(stride*size_t(m.state_size()+1),untouched) {}
+
+    MaterialPoint point(const Material& m, Real dt) {
+        return {L,density,m.density(),dt,energy,pressure,sound_speed,deviator,plastic_increment,failed};
+    }
+    State state() { return {values.data()+1,stride}; }
+
+    // Only the entries of this particle may change
+    bool neighbors_untouched(const Material& m) const {
+        for (size_t k=0;k<values.size();++k)
+            if ((k%stride!=1 || k/stride>=size_t(m.state_size())) && values[k]!=untouched) return false;
+        return true;
+    }
+};
+
+// A material is a list of models that run one after another
+void test_material(const Gruneisen& eos, const JohnsonCook& strength, JohnsonCookDamage damage) {
+    damage.D1=Real(2.5); damage.D2=damage.D3=0;
+    const SpallCutoff spall{-3};
+
+    const Material fluid=Material(1).add(eos);
+    const Material metal=Material(1).add(eos).add(spall).add(strength).add(damage);
+    require(fluid.state_size()==0 && metal.state_size()==2,"state size");
+    require(metal.state_names()==std::vector<std::string>{"plastic_strain","damage"},"state names");
+    require(rejects([&]{ Material(1).add(SpallCutoff{1}); }),"positive tensile limit accepted");
+    require(rejects([&]{ Material(0); }),"zero density accepted");
+    require(rejects([&]{ Material m(1); for (int k=0;k<=Material::max_models;++k) m.add(eos); }),"too many models accepted");
+
+    // Start values
+    const Material warm=Material(2).add(Gruneisen{2,0,0,0,1,0,3});
+    Point start(warm);
+    start.density=2;
+    warm.init(start.point(warm,0),start.state());
+    require(start.energy==Real(1.5) && start.pressure==3,"initial energy and pressure");
+
+    // Without a strength model the deviator stays zero
+    Mat3 shear{};
+    shear(0,1)=shear(1,0)=1;
+    Point water(fluid);
+    water.L=shear;
+    fluid.init(water.point(fluid,0),water.state());
+    fluid.update(water.point(fluid,1),water.state());
+    require(von_mises(water.deviator)==0 && water.neighbors_untouched(fluid),"material without strength carries shear");
+
+    // The whole list gives the same values as the laws one after another
+    Point p(metal);
+    p.L=shear;
+    metal.init(p.point(metal,0),p.state());
+    require(p.energy==0 && p.state()[0]==0 && p.state()[1]==0,"initial state");
+
+    Real pressure=0, c=0, strain=0, increment=0, d=0;
+    Byte failed=0;
+    Sym3 s{};
+    for (int step=0;step<3;++step) {
+        p.density=1-Real(0.1)*step;
+        metal.update(p.point(metal,1),p.state());
+
+        gruneisen_pressure(eos,1,p.density,0,pressure,c);
+        spall_update(spall,pressure,failed);
+        johnson_cook_update(strength,shear,1,0,s,strain,increment);
+        johnson_cook_damage_update(damage,1,pressure,0,s,increment,d);
+        if (d>=1) { failed|=failed_damage; s=Sym3{}; }
+
+        require(p.pressure==pressure && p.sound_speed==c && p.failed==failed,"pressure of the material");
+        for (int k=0;k<6;++k) require(p.deviator.data[k]==s.data[k],"deviator of the material");
+        require(p.state()[0]==strain && p.state()[1]==d && p.plastic_increment==increment,"state of the material");
+        require(p.neighbors_untouched(metal),"state of another particle changed");
+        if (failed) break;
+    }
+    require(strain>0 && d>0,"no plastic flow");
+    require(metal.read_state("damage",p.state())==d && metal.read_state("plastic_strain",p.state())==strain &&
+        metal.read_state("porosity",p.state())==0,"state by name");
+
+    // A failed particle keeps its plastic strain and carries no shear
+    p.failed=failed_spall;
+    metal.update(p.point(metal,1),p.state());
+    require(von_mises(p.deviator)==0 && p.plastic_increment==0 && p.state()[0]==strain,"failed particle");
+}
 
 int main() try {
     Gruneisen eos{2,Real(1.2),0,0,Real(1.5),Real(0.2),0};
@@ -161,18 +248,9 @@ int main() try {
     require(q.pair(d,{1,0,0},1,1,1)==0 && q.pair(d,{0,1,0},1,1,1)==0,"viscosity without approach");
     require(q.pair(d,approaching,1,1,1)>0 && close(q.pair(d,approaching,2,3,1),(3/Real(1.01)+2/(Real(1.01)*Real(1.01)))/2) && dot(approaching,kernel_grad(d,1))>0,"viscous heating");
 
-    // Materials are assembled at runtime from independent models.
-    Material fluid(1);
-    fluid.use(eos);
-    fluid.validate();
-    require(fluid.find<Gruneisen>() && !fluid.has(Phase::strength) && !fluid.find<LinearEos>(),"material without strength");
-    require(rejects([&]{ fluid.use(LinearEos{1}); }),"two equations of state accepted");
-    require(rejects([&]{ Material(1).use(m).validate(); }),"material without EOS accepted");
-    require(rejects([&]{ fluid.use(damage_law).validate(); }),"damage without strength accepted");
-    require(rejects([&]{ Material(1).use(SpallCutoff{1}); }),"positive tensile limit accepted");
-    require(Material(2).use(Gruneisen{2,0,0,0,1,0,3}).initial_energy()==Real(1.5),"initial energy");
+    test_material(eos,m,damage_law);
 
-    std::cout << "PASS: EOS, sound speed, strength, damage, spall, viscosity, material assembly\n";
+    std::cout << "PASS: EOS, sound speed, strength, damage, spall, viscosity, material as a list of models\n";
     return 0;
 } catch(const std::exception& e) {
     std::cerr << e.what() << '\n';
