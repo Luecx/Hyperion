@@ -1,9 +1,9 @@
-#include "io/material_cards.hpp"
-#include "model.hpp"
-#include "materials/gruneisen.hpp"
-#include "materials/johnson_cook.hpp"
-#include "materials/johnson_cook_damage.hpp"
-#include "materials/spall.hpp"
+#include "io/material_cards.h"
+#include "model.h"
+#include "materials/gruneisen.h"
+#include "materials/johnson_cook.h"
+#include "materials/johnson_cook_damage.h"
+#include "materials/spall.h"
 
 namespace sph {
 namespace {

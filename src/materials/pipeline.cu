@@ -1,4 +1,4 @@
-#include "materials/models.hpp"
+#include "materials/models.h"
 #include <algorithm>
 
 namespace sph {
@@ -10,11 +10,13 @@ class ModelStep final : public MaterialStep {
     Field<ModelRow<Model>> table_;
 public:
     explicit ModelStep(const std::vector<ModelRow<Model>>& rows) : table_(rows.size()) {
-        SPH_CUDA(cudaMemcpy(table_.data(), rows.data(), rows.size()*sizeof(rows[0]), cudaMemcpyHostToDevice));
+        table_.malloc_cpu();
+        std::copy(rows.begin(), rows.end(), table_.cpu());
+        table_.sync_gpu();
     }
     Phase phase() const override { return Model::phase; }
     const char* name() const override { return Model::name; }
-    void run(Fields& f, Real dt) const override { launch(f, table_.data(), dt); }
+    void run(Fields& f, Real dt) const override { launch(f, table_, dt); }
 };
 
 // Adds the step if any material uses the model. Returns the number of uses.

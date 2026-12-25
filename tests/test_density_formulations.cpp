@@ -1,5 +1,5 @@
-#include "core/density.hpp"
-#include "core/correction.hpp"
+#include "sph/density.h"
+#include "sph/correction.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,9 +33,9 @@ Sample evaluate_probe(const std::vector<Vec3>& x, const std::vector<Vec3>& v,
         const Vec3 d=x[i]-x[j];
         s.sum+=density_contribution(d,mass,h);
         if(i==j) continue;
-        const Vec3 g=grad_kernel(d,h);
+        const Vec3 g=kernel_grad(d,h);
         add_moment(s.moment,d,g,mass);
-        outer_add(s.numerator,v[j]-v[i],g,mass);
+        s.numerator+=mass*outer(v[j]-v[i],g);
         s.rate+=mass*dot(v[i]-v[j],g);
     }
     return s;
@@ -43,23 +43,23 @@ Sample evaluate_probe(const std::vector<Vec3>& x, const std::vector<Vec3>& v,
 
 Real corrected_rate(const Sample& s, Real rho, bool& corrected) {
     // Historical operator, weighting, inversion and fallback.
-    Sym3 m{s.moment.xx/rho,s.moment.yy/rho,s.moment.zz/rho,
-        s.moment.xy/rho,s.moment.xz/rho,s.moment.yz/rho};
+    Sym3 m{s.moment.xx()/rho,s.moment.yy()/rho,s.moment.zz()/rho,
+        s.moment.xy()/rho,s.moment.xz()/rho,s.moment.yz()/rho};
     Mat3 L=s.numerator;
-    for(int i=0;i<3;++i) for(int j=0;j<3;++j) L.a[i][j]/=rho;
+    for(int i=0;i<3;++i) for(int j=0;j<3;++j) L(i,j)/=rho;
     Sym3 B{};
     corrected=invert_moment(m,B);
-    return -rho*trace(right_multiply_sym(L,B));
+    return -rho*trace(L*B);
 }
 
 Mat3 regularized_gradient(const Sample& s, Real rho) {
-    Sym3 m{s.moment.xx/rho,s.moment.yy/rho,s.moment.zz/rho,
-        s.moment.xy/rho,s.moment.xz/rho,s.moment.yz/rho};
+    Sym3 m{s.moment.xx()/rho,s.moment.yy()/rho,s.moment.zz()/rho,
+        s.moment.xy()/rho,s.moment.xz()/rho,s.moment.yz()/rho};
     Mat3 L=s.numerator;
-    for(int i=0;i<3;++i) for(int j=0;j<3;++j) L.a[i][j]/=rho;
-    Sym3 B{};
-    require(regularized_moment(m,B),"regularized solve failed");
-    return right_multiply_sym(L,B);
+    for(int i=0;i<3;++i) for(int j=0;j<3;++j) L(i,j)/=rho;
+    const Sym3 B=regularized_moment(m);
+    require(finite(B),"regularized solve failed");
+    return L*B;
 }
 
 struct Evolution {
@@ -145,8 +145,8 @@ void separation_case() {
         const bool outward=step<steps;
         const Real a=outward?Real(0.5)+Real(2.5)*Real(step)/steps:
             Real(3)-Real(2.5)*Real(step-steps)/steps;
-        x[1].x=a;
-        v[1].x=outward?Real(2.5):Real(-2.5);
+        x[1].x()=a;
+        v[1].x()=outward?Real(2.5):Real(-2.5);
         const auto s=evaluate_probe(x,v,0,mass,h);
         const Real rho=reference_density_sum(ref,e.initial_sum,s.sum);
         require(rho>0,"position-based density lost positivity");
@@ -157,7 +157,7 @@ void separation_case() {
         e.rho_regularized=integrate_density(e.rho_regularized,regularized_gradient(s,e.rho_regularized),dt);
         if(!corrected) ++e.fallbacks;
         if(step+1==steps || step+1==2*steps) {
-            x[1].x=outward?Real(3):Real(0.5);
+            x[1].x()=outward?Real(3):Real(0.5);
             const auto end=evaluate_probe(x,v,0,mass,h);
             report(outward?"pair separated":"pair returned",e,end.sum,ref,-1);
             require(e.fallbacks==step+1,"rank-deficient pair unexpectedly inverted");
@@ -195,26 +195,29 @@ void functional_test() {
 }
 
 void regularization_test() {
-    Sym3 B{};
-    require(regularized_moment({},B) && B.xx==0 && B.yy==0 && B.zz==0,
+    Sym3 B=regularized_moment({});
+    require(finite(B) && B.xx()==0 && B.yy()==0 && B.zz()==0,
         "empty support must give a zero operator");
     // Rank-one support at an angle to the axes.
     const Real eps=sizeof(Real)==sizeof(float)?Real(5e-3):Real(1e-8);
     Sym3 rank1{1,1,0,1,0,0};
-    require(regularized_moment(rank1,B),"rank-one regularization failed");
+    B=regularized_moment(rank1);
+    require(finite(B),"rank-one regularization failed");
     Vec3 supported{1,1,0}, null{1,-1,0};
-    require(dot(mul(B,null),mul(B,null))<eps*eps,"unsupported direction was amplified");
-    require(dot(mul(B,supported)-supported*Real(0.5),mul(B,supported)-supported*Real(0.5))<Real(1e-6),
+    require(dot(B*null,B*null)<eps*eps,"unsupported direction was amplified");
+    require(dot(B*supported-supported*Real(0.5),B*supported-supported*Real(0.5))<Real(1e-6),
         "rank-one supported direction inaccurate");
     Sym3 weak{Real(1e-9),0,0,0,0,0};
-    require(regularized_moment(weak,B) && std::abs(B.xx)<Real(1e-4),"weak support does not vanish continuously");
+    B=regularized_moment(weak);
+    require(finite(B) && std::abs(B.xx())<Real(1e-4),"weak support does not vanish continuously");
     Sym3 large{Real(1e10),Real(1e10),0,Real(1e10),0,0};
-    require(regularized_moment(large,B) && finite(B),"large rank-one support overflowed");
+    B=regularized_moment(large);
+    require(finite(B),"large rank-one support overflowed");
     Mat3 L{};
-    L.a[0][0]=Real(1.105);
+    L(0,0)=Real(1.105);
     Real rho=integrate_density(1,L,1);
     require(rho>0 && rho<1,"density not positive at large expansion");
-    L.a[0][0]=-L.a[0][0];
+    L(0,0)=-L(0,0);
     require(std::abs(integrate_density(rho,L,1)-Real(1))<Real(1e-6),"frozen gradient reversal");
 }
 

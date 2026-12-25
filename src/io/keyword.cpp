@@ -1,6 +1,6 @@
-#include "io/keyword.hpp"
-#include "io/cards.hpp"
-#include "io/material_cards.hpp"
+#include "io/keyword.h"
+#include "io/cards.h"
+#include "io/material_cards.h"
 
 #include <algorithm>
 #include <cctype>

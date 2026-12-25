@@ -1,7 +1,7 @@
-#include "io/keyword.hpp"
-#include "materials/gruneisen.hpp"
-#include "materials/johnson_cook_damage.hpp"
-#include "materials/spall.hpp"
+#include "io/keyword.h"
+#include "materials/gruneisen.h"
+#include "materials/johnson_cook_damage.h"
+#include "materials/spall.h"
 
 #include <cstdio>
 #include <fstream>
@@ -44,12 +44,12 @@ int main() try {
     require(input.model.materials()[0].density() == 2, "wrong density");
     require(input.model.materials()[0].find<LinearEos>() && input.model.materials()[0].find<LinearElastic>(),
         "elastic card must provide EOS and strength");
-    require(input.model.particles()[1].position.x == 1, "wrong position");
+    require(input.model.particles()[1].position.x() == 1, "wrong position");
     require(input.model.particles()[1].mass == 2, "wrong mass");
     auto v0=input.model.particles()[0].velocity;
     auto v1=input.model.particles()[1].velocity;
-    require(v0.x==1 && v0.y==-2 && v0.z==3, "wrong initial velocity");
-    require(v1.x==0 && v1.y==0 && v1.z==0, "unspecified node must start at rest");
+    require(v0.x()==1 && v0.y()==-2 && v0.z()==3, "wrong initial velocity");
+    require(v1.x()==0 && v1.y()==0 && v1.z()==0, "unspecified node must start at rest");
     require(std::abs(input.h - Real(1.3)) < Real(1e-6), "wrong smoothing length");
     require(std::abs(input.dt - Real(0.002)) < Real(1e-7), "wrong time step");
 
@@ -85,8 +85,8 @@ int main() try {
     require(damage->D1==Real(2.5) && damage->minimum_fracture_strain==Real(1e-6) &&
         damage->reference_rate==1 && damage->thermal.melt_temperature==1000,"wrong damage parameters");
     require(eos->c==2 && eos->gamma0==Real(1.5),"wrong EOS association");
-    require(plastic.model.particles()[0].velocity.x==4 &&
-        plastic.model.particles()[0].velocity.z==-1,"wrong comma-separated velocity");
+    require(plastic.model.particles()[0].velocity.x()==4 &&
+        plastic.model.particles()[0].velocity.z()==-1,"wrong comma-separated velocity");
 
     // Reject unsupported rotations/local coordinates, dangling and duplicate IDs.
     for(const char* record : {"42,1,2,3,1,0,0,0", "42,1,2,3,0,0,0,2",

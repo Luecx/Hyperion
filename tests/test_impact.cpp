@@ -1,7 +1,7 @@
 // Symmetric aluminium plate impact at 6 km/s against the exact Hugoniot state.
 // Units: mm, us, mg, GPa. The centre is read before lateral release arrives.
-#include "solver/solver.hpp"
-#include "materials/models.hpp"
+#include "solver/solver.h"
+#include "materials/models.h"
 #include <cmath>
 #include <iostream>
 
@@ -48,16 +48,16 @@ int main() try {
         const Particle& start = model.particles()[q.id];
         energy += q.mass*(0.5*dot(q.v,q.v)+q.energy);
         initial += 0.5*q.mass*dot(start.velocity,start.velocity);
-        momentum += q.mass*q.v.x;
-        initial_momentum += q.mass*start.velocity.x;
+        momentum += q.mass*q.v.x();
+        initial_momentum += q.mass*start.velocity.x();
         if (q.material == fluid)
-            require(q.stress.xy==0 && q.stress.xx==q.stress.yy && q.history.plastic_strain==0,
+            require(q.stress.xy()==0 && q.stress.xx()==q.stress.yy() && q.history.plastic_strain==0,
                 "material without strength carries shear");
-        const Real depth = std::abs(start.position.x);
+        const Real depth = std::abs(start.position.x());
         if (depth<Real(0.35) || depth>Real(0.75) ||
-            std::abs(start.position.y)>Real(0.3) || std::abs(start.position.z)>Real(0.3)) continue;
-        require((q.x.x<interface) == (start.position.x<0),"particles crossed the interface");
-        const double p = -(q.stress.xx+q.stress.yy+q.stress.zz)/3;
+            std::abs(start.position.y())>Real(0.3) || std::abs(start.position.z())>Real(0.3)) continue;
+        require((q.x.x()<interface) == (start.position.x()<0),"particles crossed the interface");
+        const double p = -(q.stress.xx()+q.stress.yy()+q.stress.zz())/3;
         pressure[q.material] += p;
         square[q.material] += p*p;
         density += q.rho;

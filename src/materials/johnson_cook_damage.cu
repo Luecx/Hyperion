@@ -1,36 +1,37 @@
-#include "kernels/kernels.hpp"
-#include "materials/models.hpp"
+#include "materials/models.h"
+#include "math/finite.h"
 
 namespace sph {
 
 __global__ void johnson_cook_damage_kernel(
-    int n, const Index* material, const ModelRow<JohnsonCookDamage>* table,
-    const Real* pressure, const Real* energy, const Real* plastic_increment,
-    Sym3* deviator, Real* damage, Byte* failed, Real dt, const int* step_active, FailureView failure) {
-    int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active) return;
-    const auto& row = table[material[i]];
-    if (!row.active) return;
+    int n, const Field<Index> material, const Field<ModelRow<JohnsonCookDamage>> table,
+    const Field<Real> pressure, const Field<Real> energy, const Field<Real> plastic_increment,
+    Field<Sym3> deviator, Field<Real> damage, Field<Byte> failed, Real dt,
+    const Field<int> step_active) {
+    const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= n || !*step_active.gpu()) return;
 
-    if (failed[i]) return;
-    Real d = damage[i];
-    FailureReason reason = FailureReason::none;
-    if (!johnson_cook_damage_update(row.model,dt,pressure[i],energy[i],deviator[i],plastic_increment[i],d,&reason)) {
-        capture_scalar_failure(failure,i,FailureStage::damage,reason,invalid_state,d);
-        return;
-    }
-    damage[i] = d;
-    if (d >= 1) {
-        failed[i] |= failed_damage;
-        deviator[i] = Sym3{};
+    const auto& row = table.gpu()[material.gpu()[i]];
+    if (!row.active || failed.gpu()[i]) return;
+
+    Real& d = damage.gpu()[i];
+    johnson_cook_damage_update(row.model, dt, pressure.gpu()[i], energy.gpu()[i], deviator.gpu()[i],
+                               plastic_increment.gpu()[i], d);
+
+    // check_state() does not see the damage, so an invalid one goes into the stress
+    if (!finite(d)) {
+        deviator.gpu()[i] = deviator.gpu()[i] * nan_real;
+    } else if (d >= 1) {
+        failed.gpu()[i] |= failed_damage;
+        deviator.gpu()[i] = Sym3{};
     }
 }
 
-void launch(Fields& f, const ModelRow<JohnsonCookDamage>* table, Real dt) {
-    johnson_cook_damage_kernel<<<blocks(int(f.N)), threads>>>(
-        int(f.N), f.material.data(), table,
-        f.pressure.data(), f.energy.data(), f.plastic_increment.data(),
-        f.deviator.data(), f.state(damage_state), f.failed.data(), dt, f.step_active.data(), failure_view(f));
+void launch(Fields& f, const Field<ModelRow<JohnsonCookDamage>>& table, Real dt) {
+    const int n = int(f.N);
+    johnson_cook_damage_kernel<<<blocks(n), threads>>>(
+        n, f.material, table, f.pressure, f.energy, f.plastic_increment, f.deviator,
+        f.states.at(damage_state), f.failed, dt, f.step_active);
     SPH_CUDA(cudaGetLastError());
 }
 

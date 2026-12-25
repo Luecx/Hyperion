@@ -1,0 +1,17 @@
+#pragma once
+
+#include "model.h"
+#include <string>
+
+namespace sph {
+
+// Geometry and supported material/EOS import.
+struct KeywordInput {
+    Model model;
+    Real h;
+    Real dt;
+};
+
+KeywordInput read_keyword(const std::string& path, Real h_override = 0, Real dt_override = 0);
+
+} // namespace sph

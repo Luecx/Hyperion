@@ -1,5 +1,6 @@
-#include "io/vtk_binary.hpp"
-#include "core/history.hpp"
+#include "io/vtk_binary.h"
+#include "materials/history.h"
+#include "math/ints.h"
 #include <sstream>
 #include <vector>
 #include <iostream>

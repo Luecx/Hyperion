@@ -11,8 +11,21 @@ A data-oriented CUDA solver for classical solid SPH. The command-line entry poin
 
 Optional: `-DSPH_DOUBLE=ON` for FP64; `-DSPH_ENABLE_CUDA=OFF` for CPU math and reader tests.
 
-The executable accepts `hyperion input.k [--steps N] [--h H] [--dt DT] [--alpha A] [--beta B] [--output FILE.vtk] [--frames N]`.
-It defaults to 100 steps and no VTK output.
+The input file is required. `--help` lists all options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--steps N` | 100 | number of time steps |
+| `--output FILE` | none | VTK file, `output.vtk` if only `--frames` is given |
+| `--frames N` | none | number of VTK files, 1 if only `--output` is given |
+| `--h H` | particle volume | smoothing length |
+| `--dt DT` | input file | time step |
+| `--alpha A`, `--beta B` | 1, 2 | artificial viscosity |
+| `--no-renormalize` | | do not correct the kernel gradients |
+| `--skin S` | 0.1 | extra search radius as a fraction of 2h, 0.001 to 1 |
+| `--check-every N` | 64 | steps launched before the CPU waits for the GPU, 1 to 1024 |
+| `--no-reuse` | | rebuild the neighbor list in every step |
+| `--log-every N` | 100 | steps between two lines of the table, 0 for no table |
 
     ./build/hyperion input.k --steps 1000 --output result.vtk --frames 11
 
@@ -62,7 +75,7 @@ A material is a density plus a set of independent models, chosen at runtime:
     Material(rho).use(Gruneisen{...})   // no deviatoric stress
 
 Each model is its own kernel. It reads and writes fields and knows no other
-model. After momentum and kinematics, every step runs in this order:
+model. After forces and kinematics, every step runs in this order:
 
 | Step | Reads | Writes |
 |---|---|---|
@@ -82,9 +95,9 @@ table indexed by material ID. Models no material uses are not launched.
 
 To add a model:
 
-1. `src/materials/my_model.hpp`: parameter struct (`phase`, `name`, `validate`) and its law as a host/device function.
+1. `src/materials/my_model.h`: parameter struct (`phase`, `name`, `validate`) and its law as a host/device function.
 2. `src/materials/my_model.cu`: the kernel and `launch`; list the file in `CMakeLists.txt`.
-3. `src/materials/models.hpp`: declare `launch`; optionally `register_state` with `f.add_state("name")`.
+3. `src/materials/models.h`: declare `launch`; optionally `register_state` with `f.add_state("name")`.
    Registered state is zero-initialized, sorted with the particles and written to VTK.
 4. `src/materials/pipeline.cu`: one `add<MyModel>` line.
 5. Optional: a parse function in the table of `src/io/material_cards.cpp`.
@@ -92,61 +105,69 @@ To add a model:
 ## Artificial viscosity
 
 Monaghan viscosity between approaching particles is on by default with
-alpha = 1 and beta = 2 (`--alpha`, `--beta`; both 0 disables the kernel). Without it
+alpha = 1 and beta = 2 (`--alpha`, `--beta`; both 0 switches it off). Without it
 the solver has no shock dissipation. The dissipated kinetic energy is added to the
-internal energy. It uses the bulk sound speed from each particle's EOS. The
-pair interaction is a separate kernel adding to `acceleration` and `energy_rate`;
-further pair interactions can be added in the same way. `test_impact`
+internal energy. It uses the bulk sound speed from each particle's EOS. It
+is computed together with the stress forces in `src/sph/forces.cu`, in one loop
+over the neighbors. `test_impact`
 compares a 6 km/s aluminium plate impact with the exact Hugoniot state.
 
 ## Read the code
 
-- `src/core/fields.hpp`: all GPU-owned arrays, element types, initial lengths, and lifetime groups.
-- `src/core/field.hpp`: generic owning GPU buffer (allocation, capacity, resize, swap).
+- `src/math/`: `Real`, `Vec3`, `Mat3`, `Sym3`, `finite` and the smoothing kernel.
+- `src/data/field.h`: `Field<T>`, one array with a CPU and a GPU side and the copies between them.
+- `src/data/fields.h`: all particle fields and the list of those that are sorted.
+- `src/grid/`: `ParticleOrder` (Morton order), `CellGrid` (sparse grid) and `NeighborList`. Each class owns its fields and its CUB workspace.
+- `src/sph/*.h`: the SPH formulas.
+- `src/sph/*.cu`: sums over neighbors: gradient correction, forces (stress and artificial viscosity), velocity gradient.
 - `src/solver/solver.cu`: rebuild sequence, physical step sequence, one-time initialization.
 - `src/solver/dispatch.cu`: batching, device validity gate and retries, error handling.
-- `src/kernels/*.cu`: functions taking only the raw device pointers required; small host launch functions take Fields.
-- `src/kernels/viscosity.cu`: artificial viscosity.
-- `src/kernels/thermodynamics.cu`: energy, density and total stress, common to all materials.
-- `src/materials/material.hpp`: phases and runtime material definition.
-- `src/materials/pipeline.{hpp,cu}`: builds and runs the ordered material steps.
-- `src/materials/<model>.{hpp,cu}`: one law and its kernel per model.
+- `src/solver/integration_*.cu`: velocity, energy, density, total stress and position, one kernel per file.
+- `src/solver/check_state.cu`: the only check for invalid particles, once per step, with all error codes and messages.
+- `src/materials/material.h`: phases and runtime material definition.
+- `src/materials/pipeline.{h,cu}`: builds and runs the ordered material steps.
+- `src/materials/<model>.{h,cu}`: one law and its kernel per model.
+- `src/cli/argparse.h`: small command line parser.
+- `src/cli/config.{h,cpp}`: `Config` with all settings and the options that fill it.
 - `src/io/keyword.cpp`: geometry, masses and part-to-material/EOS association.
 - `src/io/material_cards.cpp`: one parse function per material or EOS keyword.
 - `src/io/vtk.cpp`: downloads and writes output.
 - `src/solver/profiling.*`: timing only.
 
-Persistent particle state is spatially sorted with a fused gather kernel. All
-sort buffers and CUB scratch storage are retained. The sparse grid is represented
-by keys and cell offsets, with cached neighboring cell indices. The particle
-neighbor list is CSR with 64-bit offsets. Dynamic fields retain their allocations
-until more capacity is required. The gradient cache, when enabled, is refreshed
-for the current geometry; it is not reused across physical steps.
+Kernels take a `Field` by value and read it with `field.gpu()[i]`. The copy only
+holds the pointers and frees nothing.
+
+Persistent particle state is spatially sorted, with one kernel launch per field
+and one buffer per data type. All buffers and CUB workspaces are retained.
+The sparse grid is represented by keys and cell offsets, with cached neighboring
+cell indices. The particle neighbor list is CSR with 64-bit offsets. Dynamic
+fields retain their allocations until more capacity is required.
 
 The GPU flags the list stale once a particle moves at least 0.49 * skin from
 its reference position. Later queued steps cannot perform physics until a rebuild;
 the host counts committed steps and retries skipped steps. The position update
-and validity check share one kernel. On a physical failure, a single
-device-side record captures the first detected failing thread, kernel,
-attempted physical step, stable internal particle/material IDs, current
-state and available trial values. The host prints it at the usual batch
-boundary; there are no additional synchronization points. Concurrent
-failures within one kernel may select any failing thread. The IDs match VTK,
-not the original external keyword node numbering.
+and validity check share one kernel.
+
+Errors are checked in one place: `check_state` runs at the end of each step, and
+once for the initial state before the first sort. It checks velocity, energy,
+density, stress and position. The other kernels check nothing. A function
+without a valid result, for example an equation of state beyond its compression
+pole, writes NaN, which reaches the checked state in the same step. The host
+reads the first error at the usual batch boundary and reports it, for example
+"step 5, particle 42: nonpositive or nonfinite density". If several particles
+fail in the same step, any of them may be reported. The IDs match VTK, not the
+original external keyword node numbering.
 
 ## Benchmark settings
 
-    SPH_REUSE=1 SPH_CACHE_GRADIENT=0 ./build/hyperion input.k --steps 100
-    SPH_REUSE=1 SPH_CACHE_GRADIENT=1 ./build/hyperion input.k --steps 100
-    SPH_REUSE=0 ./build/hyperion input.k --steps 100
+    ./build/hyperion input.k --steps 100
+    ./build/hyperion input.k --steps 100 --no-reuse
 
-SPH_REUSE=0 now uses the same CSR algorithm, but without a skin and with a
+`--no-reuse` uses the same CSR algorithm, but without a skin and with a
 rebuild every step. It is not the former direct grid-walk implementation.
 This removes a second implementation of each physics kernel and provides a
 comparison focused on list reuse.
 
-Defaults: SPH_SKIN=0.1 (fraction of 2h), SPH_CHECK_EVERY=64,
-SPH_RENORMALIZE=1, SPH_REUSE=1, SPH_CACHE_GRADIENT=0, SPH_LOG_EVERY=100.
 VTK output is written only when `--output` or `--frames` is given.
 
 The correction and weighted-stress launches are now separate for clarity.
@@ -158,10 +179,10 @@ physical step. avg GPU is the CUDA event interval divided by accepted steps
 
 ## Tests
 
-- CPU: math, Morton coordinates, kernel, elastic material, model, keyword reader, Johnson-Cook and Gruneisen material points.
+- CPU: command line options, math, Morton coordinates, kernel, elastic material, model, keyword reader, Johnson-Cook and Gruneisen material points.
 - GPU: sparse grid and exact CSR neighborhood vs brute force, sort ID mapping,
-  changed positions, invalid coordinates; rigid translation checks batch
-  invalidation and retry; deforming wave checks fresh CSR, reused CSR and cache;
+  changed positions, invalid coordinates; every error of `check_state`, triggered on purpose; rigid translation checks batch
+  invalidation and retry; deforming wave checks fresh and reused CSR;
   plate impact checks viscosity, EOS and a strengthless material against the Hugoniot.
 
 GPU compilation/execution must be verified with a CUDA toolkit and device.
@@ -174,37 +195,6 @@ sort/scan/select. The grid and simulation tests passed in both precisions under
 that harness with undefined-behavior checks enabled. This is a control-flow and
 numerical reference check only; it does not validate real CUDA compilation,
 parallel execution, memory ordering or GPU timings. Run CTest on the CUDA machine.
-
-## Particle trace (debug only)
-
-Set `SPH_TRACE_PARTICLE` to an internal, zero-based particle ID (the ID
-printed in the failure report and VTK). The solver writes one CSV row per
-active step through the first failing step, without writing VTK files.
-
-    SPH_TRACE_PARTICLE=0 SPH_TRACE_FILE=particle_trace.csv ./build/hyperion input.k --steps 100
-
-This records the pre-drift position, post-momentum velocity, density,
-specific energy, stress and history before/after material integration,
-buffered and nonzero-gradient neighbor counts, applied correction and
-velocity gradient, and a diagnostic recomputation of the moment matrix,
-regularized solve failure status and uncorrected gradient. An error flag marks a row
-where a solver error was detected; its after-values can be partial.
-The particle lookup is refreshed after each spatial sort. Trace buffers
-are allocated only when enabled, and copied/written at existing dispatch
-boundaries before errors are reported. CSV output and the additional
-debug kernels affect timings; do not compare trace-enabled timings to
-normal benchmarks. Existing CSV files are overwritten.
-
-With particle tracing enabled, a separate diagnostic GPU field `density_sum`
-is recomputed from all masses at the pre-drift geometry:
-`rho_sum[i] = m[i]*W(0,h) + sum_j m[j]*W(x[i]-x[j],h)`.
-Only neighbors in the physical support 2h contribute, not the skin.
-The CSV columns `density_sum` and `density_self` report the sum and the
-self term respectively. Compare `density_sum` to `density_before`, since
-both refer to the same positions. The sum is uncorrected; it may differ
-from material reference density at surfaces and interfaces and is not
-used for pressure, forces, or material integration. Normal runs allocate
-no density-sum field and launch no density-sum kernel.
 
 ## Prescribed density-operator verification
 
@@ -245,9 +235,7 @@ The damping constants are initial numerical choices, verified on prescribed
 affine and rank-deficient tests, not calibrated for a coupled simulation.
 A failed solve is an error, not a switch to an uncorrected gradient.
 The correction is used consistently in the existing gradient and adjoint
-momentum operator. SPH_RENORMALIZE=0 remains a separate run-wide debug option.
-The console column corr.err counts numerical correction failures; the trace
-column correction_failed replaces correction_fallback.
+momentum operator. `--no-renormalize` remains a separate run-wide debug option.
 
 The density kernel advances all materials with the frozen-gradient
 exponential update, rho_new = rho * exp(-dt * trace(L)). This preserves

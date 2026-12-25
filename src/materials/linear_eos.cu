@@ -1,30 +1,26 @@
-#include "kernels/kernels.hpp"
-#include "materials/models.hpp"
+#include "materials/models.h"
 
 namespace sph {
 
 __global__ void linear_eos_kernel(
-    int n, const Index* material, const ModelRow<LinearEos>* table,
-    const Mat3* velocity_grad, const Real* density, Real* pressure, Real* sound_speed, Real dt, const int* step_active, FailureView failure) {
-    int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active) return;
-    const auto& row = table[material[i]];
+    int n, const Field<Index> material, const Field<ModelRow<LinearEos>> table,
+    const Field<Mat3> velocity_grad, const Field<Real> density, Field<Real> pressure, Field<Real> sound_speed,
+    Real dt, const Field<int> step_active) {
+    const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= n || !*step_active.gpu()) return;
+
+    const auto& row = table.gpu()[material.gpu()[i]];
     if (!row.active) return;
 
-    Real p = pressure[i], c = 0;
-    FailureReason reason = FailureReason::none;
-    if (!linear_pressure(row.model,velocity_grad[i],dt,density[i],p,c,&reason)) {
-        capture_scalar_failure(failure,i,FailureStage::eos,reason,invalid_state,p);
-        return;
-    }
-    pressure[i] = p;
-    sound_speed[i] = c;
+    linear_pressure(row.model, velocity_grad.gpu()[i], dt, density.gpu()[i],
+                    pressure.gpu()[i], sound_speed.gpu()[i]);
 }
 
-void launch(Fields& f, const ModelRow<LinearEos>* table, Real dt) {
-    linear_eos_kernel<<<blocks(int(f.N)), threads>>>(
-        int(f.N), f.material.data(), table,
-        f.velocity_grad.data(), f.density.data(), f.pressure.data(), f.sound_speed.data(), dt, f.step_active.data(), failure_view(f));
+void launch(Fields& f, const Field<ModelRow<LinearEos>>& table, Real dt) {
+    const int n = int(f.N);
+    linear_eos_kernel<<<blocks(n), threads>>>(
+        n, f.material, table, f.velocity_grad, f.density, f.pressure, f.sound_speed, dt,
+        f.step_active);
     SPH_CUDA(cudaGetLastError());
 }
 
