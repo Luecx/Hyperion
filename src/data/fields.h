@@ -43,6 +43,10 @@ struct Fields {
     Field<Index> material         {N};
     Field<Index> id               {N};
 
+    // Kinematic boundary condition for each particle and direction: NaN means that
+    // the direction is free, any other value is the velocity it is given in every step
+    Field<Vec3>  prescribed_velocity{N};
+
     // Buffers of reorder(), one per data type and shared by all fields of that type
     Field<Real>  real_buffer      {N};
     Field<Vec3>  vec3_buffer      {N};
@@ -73,7 +77,7 @@ struct Fields {
     // Allocates the GPU side of all fields
     Fields(size_t n, int material_state_size) : N(checked(n)), state_size(material_state_size) {
         malloc_gpu(position, velocity, mass, density, energy, pressure, sound_speed,
-                   deviator, stress, failed, material, id);
+                   deviator, stress, failed, material, prescribed_velocity, id);
         malloc_gpu(real_buffer, vec3_buffer, sym3_buffer, index_buffer, byte_buffer);
         malloc_gpu(acceleration, energy_rate, plastic_increment, velocity_grad, correction,
                    weighted_stress, reference_pos);
@@ -87,18 +91,19 @@ struct Fields {
     // Brings all persistent particle data into a new order. Everything that is
     // not listed here is computed again before it is used.
     void reorder(const ParticleOrder& order) {
-        order.apply(position,       vec3_buffer);
-        order.apply(velocity,       vec3_buffer);
-        order.apply(mass,           real_buffer);
-        order.apply(density,        real_buffer);
-        order.apply(energy,         real_buffer);
-        order.apply(pressure,       real_buffer);
-        order.apply(sound_speed,    real_buffer);
-        order.apply(deviator,       sym3_buffer);
-        order.apply(stress,         sym3_buffer);
-        order.apply(failed,         byte_buffer);
-        order.apply(material,       index_buffer);
-        order.apply(id,             index_buffer);
+        order.apply(position,            vec3_buffer);
+        order.apply(velocity,            vec3_buffer);
+        order.apply(mass,                real_buffer);
+        order.apply(density,             real_buffer);
+        order.apply(energy,              real_buffer);
+        order.apply(pressure,            real_buffer);
+        order.apply(sound_speed,         real_buffer);
+        order.apply(deviator,            sym3_buffer);
+        order.apply(stress,              sym3_buffer);
+        order.apply(failed,              byte_buffer);
+        order.apply(material,            index_buffer);
+        order.apply(prescribed_velocity, vec3_buffer);
+        order.apply(id,                  index_buffer);
         if (state_size > 0) order.apply(material_state, state_buffer);
     }
 

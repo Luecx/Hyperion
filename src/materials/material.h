@@ -9,7 +9,9 @@
 #include "materials/linear_elastic.h"
 #include "materials/linear_eos.h"
 #include "materials/material_point.h"
+#include "materials/newtonian_viscosity.h"
 #include "materials/spall.h"
+#include "materials/tait_eos.h"
 #include "math/finite.h"
 
 namespace sph {
@@ -18,9 +20,11 @@ namespace sph {
 using MaterialModel = cuda::std::variant<
     LinearEos,
     Gruneisen,
+    TaitEos,
     SpallCutoff,
     LinearElastic,
     JohnsonCook,
+    NewtonianViscosity,
     JohnsonCookDamage>;
 
 // A material is a density and a list of models, put together at runtime:

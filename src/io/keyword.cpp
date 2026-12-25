@@ -38,6 +38,7 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
 
     std::unordered_map<Id, Vec3> nodes;
     std::unordered_map<Id, Vec3> initial_velocities;
+    std::unordered_map<Id, Vec3> prescribed_velocities; // NaN: free direction
     std::vector<Element> elements;
     std::unordered_map<Id, Part> parts;
     std::unordered_map<Id, MaterialCard> material_cards;
@@ -74,6 +75,8 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
                 throw std::runtime_error("include files are not supported: " + path);
             if (keyword.rfind("*INITIAL_VELOCITY", 0) == 0 && keyword != "*INITIAL_VELOCITY_NODE")
                 throw std::runtime_error("unsupported initial velocity keyword: " + keyword);
+            if (keyword.rfind("*BOUNDARY_SPC", 0) == 0 && keyword != "*BOUNDARY_SPC_NODE")
+                throw std::runtime_error("unsupported boundary condition: " + keyword);
             if (keyword.rfind("*ELEMENT_", 0) == 0 && keyword != "*ELEMENT_SPH")
                 throw std::runtime_error("unsupported element keyword: " + keyword);
             continue;
@@ -99,6 +102,26 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
                     return std::make_pair(id, velocity);
                 }, 4);
                 insert_unique(initial_velocities, p.first, p.second, "duplicate initial velocity node ID");
+            } else if (keyword == "*BOUNDARY_SPC_NODE") {
+                // NID, CID, DOFX, DOFY, DOFZ, DOFRX, DOFRY, DOFRZ: 1 locks a direction.
+                // The rotations have no effect, because SPH particles do not rotate.
+                auto p = read_fields(line, std::array<int,8>{10,10,10,10,10,10,10,10}, [](const auto& a) {
+                    const Id id = id_value(a[0]);
+                    if (!a[1].empty() && real_value(a[1]) != 0)
+                        throw std::invalid_argument("only constraints in global coordinates are supported");
+                    Vec3 velocity{nan_real, nan_real, nan_real};
+                    for (size_t k = 2; k < a.size(); ++k) {
+                        const Real locked = a[k].empty() ? Real(0) : real_value(a[k]);
+                        if (locked != 0 && locked != 1) throw std::invalid_argument("constraint must be 0 or 1");
+                        if (locked == 1 && k < 5) velocity[int(k) - 2] = 0;
+                    }
+                    return std::make_pair(id, velocity);
+                }, 3);
+                // Several cards for one node lock all their directions together
+                const auto [entry, created] = prescribed_velocities.insert(p);
+                if (!created)
+                    for (int k = 0; k < 3; ++k)
+                        if (finite(p.second[k])) entry->second[k] = p.second[k];
             } else if (keyword == "*ELEMENT_SPH") {
                 auto e = read_fields(line, std::array<int,3>{8,8,16}, [](const auto& a) {
                     return Element{id_value(a[0]), id_value(a[1]), real_value(a[2])};
@@ -169,14 +192,20 @@ KeywordInput read_keyword(const std::string& path, Real h_override, Real dt_over
         volume.push_back(double(e.mass) / double(rho));
 
         auto velocity = initial_velocities.find(e.node);
-        model.add_particle({node->second,
+        Particle particle{node->second,
             velocity == initial_velocities.end() ? Vec3{} : velocity->second,
-            e.mass, material->second});
+            e.mass, material->second};
+        const auto prescribed = prescribed_velocities.find(e.node);
+        if (prescribed != prescribed_velocities.end()) particle.prescribed_velocity = prescribed->second;
+        model.add_particle(particle);
     }
 
     for (const auto& entry : initial_velocities)
         if (used_nodes.count(entry.first) == 0)
             throw std::runtime_error("initial velocity references a node without an SPH particle");
+    for (const auto& entry : prescribed_velocities)
+        if (used_nodes.count(entry.first) == 0)
+            throw std::runtime_error("boundary condition references a node without an SPH particle");
 
     auto middle = volume.begin() + volume.size() / 2;
     std::nth_element(volume.begin(), middle, volume.end());

@@ -63,7 +63,11 @@ This is a first-order split constitutive update, not a validated reproduction
 of the LS-DYNA integrator. `*INITIAL_VELOCITY_NODE` is imported by original
 node ID; only global translational velocities are supported (zero rotation
 and ICID). Other velocity keywords are rejected. Unspecified particles
-start at rest. External loads, bulk viscosity controls, adaptive time stepping
+start at rest. `*BOUNDARY_SPC_NODE` locks the translation of a node in global
+coordinates, several cards for one node add up. Locked rotations have no effect,
+because SPH particles do not rotate. Other coordinate systems and the other
+`*BOUNDARY_SPC` keywords are rejected. The constraint codes in `*NODE` are not read.
+External loads, bulk viscosity controls, adaptive time stepping
 and termination controls
 are not applied. The program reports the loading limitation on startup.
 Included decks and other element types are rejected.
@@ -78,26 +82,27 @@ sizes and a common smoothing length. Input IDs are mapped to internal particle i
 ```text
 FIELDS
 
-  symbol  field              meaning                            kept?
-  ------  -----------------  ---------------------------------  --------
-  x       position           position                           yes
-  v       velocity           velocity                           yes
-  m       mass               mass, never changes                yes
-  rho     density            density                            yes
-  e       energy             internal energy per mass           yes
-  p       pressure           pressure, positive in compression  yes
-  c       sound_speed        speed of sound                     yes
-  s       deviator           stress without pressure            yes
-  sigma   stress             total stress                       yes
-  eps     material_state     plastic strain                     yes
-  D       material_state     damage, from 0 to 1                yes
-  failed  failed             material has failed                yes
-  B       correction         correction of the kernel gradient  computed
-  S       weighted_stress    stress prepared for the forces     computed
-  a       acceleration       acceleration                       computed
-  q       energy_rate        heat from viscosity                computed
-  L       velocity_grad      velocity gradient                  computed
-  deps    plastic_increment  plastic strain of this step        computed
+  symbol  field                meaning                            kept?
+  ------  -------------------  ---------------------------------  --------
+  x       position             position                           yes
+  v       velocity             velocity                           yes
+  vp      prescribed_velocity  given velocity, NaN if free        yes
+  m       mass                 mass, never changes                yes
+  rho     density              density                            yes
+  e       energy               internal energy per mass           yes
+  p       pressure             pressure, positive in compression  yes
+  c       sound_speed          speed of sound                     yes
+  s       deviator             stress without pressure            yes
+  sigma   stress               total stress                       yes
+  eps     material_state       plastic strain                     yes
+  D       material_state       damage, from 0 to 1                yes
+  failed  failed               material has failed                yes
+  B       correction           correction of the kernel gradient  computed
+  S       weighted_stress      stress prepared for the forces     computed
+  a       acceleration         acceleration                       computed
+  q       energy_rate          heat from viscosity                computed
+  L       velocity_grad        velocity gradient                  computed
+  deps    plastic_increment    plastic strain of this step        computed
 
 
 ONE TIME STEP                             (*) loop over the neighbors j
@@ -144,6 +149,12 @@ ONE TIME STEP                             (*) loop over the neighbors j
       v
   Velocity
       |     v = v + dt a
+      |     v = vp in directions where vp is given
+      |
+      |     Newton's law: the acceleration changes the velocity. A direction
+      |     with a boundary condition does not react to forces, it keeps the
+      |     velocity vp. With vp = 0 the particle stays in place, which gives
+      |     a clamped edge, a wall or a plane of symmetry.
       |
       |  v
       v
@@ -225,6 +236,7 @@ A material is a density and a list of models, put together at runtime:
 
     Material(rho).add(Gruneisen{...}).add(SpallCutoff{...}).add(JohnsonCook{...}).add(JohnsonCookDamage{...})
     Material(rho).add(Gruneisen{...})   // no deviatoric stress
+    Material(1000).add(TaitEos{1480}).add(NewtonianViscosity{1e-3})   // water in SI units
 
 Every model has the same three things:
 
@@ -242,12 +254,17 @@ results of the ones before it, so the order matters:
 
 1. equation of state
 2. spall
-3. strength
+3. strength, or viscosity for a fluid
 4. damage
 
 **The order is not checked.** Neither is a missing or a second equation of state.
 A wrong list runs, but computes something wrong. The keyword reader always uses the
 order above. Without a strength model the deviator stays zero.
+
+`TaitEos` and `NewtonianViscosity` describe a weakly compressible fluid. The pressure
+depends on the density only, the deviator on the current velocity gradient. They can
+only be used from C++, there is no keyword for them yet. The artificial viscosity
+acts on fluids as well, and it is usually much stronger than the real one.
 
 Each particle gets as many state values as the largest material needs. They are
 sorted with the particles and written to VTK under the names in `state_names`.
@@ -258,6 +275,21 @@ To add a model:
    `init`, `update` and `validate`, which throws if a parameter is invalid.
 2. `src/materials/material.h`: include the header and add the name to `MaterialModel`.
 3. Optional: a parse function in the table of `src/io/material_cards.cpp`.
+
+## Boundary conditions
+
+Each particle has a `prescribed_velocity` with one value for x, y and z. NaN means that
+the direction is free, which is the default. Any other value is the velocity that the
+particle keeps in this direction during the whole run, no matter which forces act on it:
+
+    const Real free = nan_real;
+    model.add_particle({x, v, mass, material, {0, 0, 0}});           // clamped
+    model.add_particle({x, v, mass, material, {0, free, free}});     // plane of symmetry at constant x
+    model.add_particle({x, v, mass, material, {0, 0, Real(-0.1)}});  // piston
+
+The value replaces the initial velocity as well. The velocity update applies it, see
+`src/solver/integration_velocity.cu`. A wall is a solid whose particles are clamped. It
+should be two to three particles thick, so that nothing slips through.
 
 ## Artificial viscosity
 
@@ -336,9 +368,9 @@ avg GPU is the CUDA event interval divided by its steps (including gaps and rebu
 
 ## Tests
 
-- CPU: command line options, math, Morton coordinates, kernel, elastic material, model, keyword reader, Johnson-Cook and Gruneisen material points.
+- CPU: command line options, math, Morton coordinates, kernel, elastic material, model, keyword reader with boundary conditions, Johnson-Cook, Gruneisen, Tait and Newtonian material points.
 - GPU: sparse grid and exact CSR neighborhood vs brute force, sort ID mapping,
-  changed positions, invalid coordinates; every error of `check_state`, triggered on purpose; rigid translation checks
+  changed positions, invalid coordinates; clamped, sliding and moving boundaries; every error of `check_state`, triggered on purpose; rigid translation checks
   the rebuilds and the number of steps; deforming wave checks fresh and reused CSR;
   plate impact checks viscosity, EOS and a strengthless material against the Hugoniot.
 

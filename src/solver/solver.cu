@@ -1,25 +1,26 @@
 // FIELDS
 //
-//   symbol  field              meaning                            kept?
-//   ------  -----------------  ---------------------------------  --------
-//   x       position           position                           yes
-//   v       velocity           velocity                           yes
-//   m       mass               mass, never changes                yes
-//   rho     density            density                            yes
-//   e       energy             internal energy per mass           yes
-//   p       pressure           pressure, positive in compression  yes
-//   c       sound_speed        speed of sound                     yes
-//   s       deviator           stress without pressure            yes
-//   sigma   stress             total stress                       yes
-//   eps     material_state     plastic strain                     yes
-//   D       material_state     damage, from 0 to 1                yes
-//   failed  failed             material has failed                yes
-//   B       correction         correction of the kernel gradient  computed
-//   S       weighted_stress    stress prepared for the forces     computed
-//   a       acceleration       acceleration                       computed
-//   q       energy_rate        heat from viscosity                computed
-//   L       velocity_grad      velocity gradient                  computed
-//   deps    plastic_increment  plastic strain of this step        computed
+//   symbol  field                meaning                            kept?
+//   ------  -------------------  ---------------------------------  --------
+//   x       position             position                           yes
+//   v       velocity             velocity                           yes
+//   vp      prescribed_velocity  given velocity, NaN if free        yes
+//   m       mass                 mass, never changes                yes
+//   rho     density              density                            yes
+//   e       energy               internal energy per mass           yes
+//   p       pressure             pressure, positive in compression  yes
+//   c       sound_speed          speed of sound                     yes
+//   s       deviator             stress without pressure            yes
+//   sigma   stress               total stress                       yes
+//   eps     material_state       plastic strain                     yes
+//   D       material_state       damage, from 0 to 1                yes
+//   failed  failed               material has failed                yes
+//   B       correction           correction of the kernel gradient  computed
+//   S       weighted_stress      stress prepared for the forces     computed
+//   a       acceleration         acceleration                       computed
+//   q       energy_rate          heat from viscosity                computed
+//   L       velocity_grad        velocity gradient                  computed
+//   deps    plastic_increment    plastic strain of this step        computed
 //
 //
 // ONE TIME STEP                             (*) loop over the neighbors j
@@ -66,6 +67,12 @@
 //       v
 //   Velocity
 //       |     v = v + dt a
+//       |     v = vp in directions where vp is given
+//       |
+//       |     Newton's law: the acceleration changes the velocity. A direction
+//       |     with a boundary condition does not react to forces, it keeps the
+//       |     velocity vp. With vp = 0 the particle stays in place, which gives
+//       |     a clamped edge, a wall or a plane of symmetry.
 //       |
 //       |  v
 //       v
@@ -292,6 +299,7 @@ Solver::Solver(const Model& model, Config config)
     // Fill the CPU side of the initial state and copy it to the GPU
     f.position.malloc_cpu();
     f.velocity.malloc_cpu();
+    f.prescribed_velocity.malloc_cpu();
     f.mass.malloc_cpu();
     f.density.malloc_cpu();
     f.material.malloc_cpu();
@@ -302,14 +310,19 @@ Solver::Solver(const Model& model, Config config)
 
         f.position.cpu()[i] = p.position;
         f.velocity.cpu()[i] = p.velocity;
+        f.prescribed_velocity.cpu()[i] = p.prescribed_velocity;
         f.mass.cpu()[i]     = p.mass;
         f.density.cpu()[i]  = materials_.cpu()[p.material].density();
         f.material.cpu()[i] = p.material;
         f.id.cpu()[i]       = Index(i);
+
+        // The boundary conditions already hold at the start
+        prescribe(f.velocity.cpu()[i], p.prescribed_velocity);
     }
 
     f.position.sync_gpu();
     f.velocity.sync_gpu();
+    f.prescribed_velocity.sync_gpu();
     f.mass.sync_gpu();
     f.density.sync_gpu();
     f.material.sync_gpu();

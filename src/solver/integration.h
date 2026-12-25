@@ -1,5 +1,7 @@
 #pragma once
+#include "core/function.h"
 #include "data/fields.h"
+#include "math/finite.h"
 #include "math/real.h"
 
 // Updates that change one particle at a time, without looking at its neighbors.
@@ -7,7 +9,14 @@
 
 namespace sph {
 
-// Velocity from the acceleration
+// Sets the directions of a velocity that are prescribed. NaN means that a
+// direction is free, it keeps its value.
+SPH_HD inline void prescribe(Vec3& velocity, const Vec3 prescribed) {
+    for (int k = 0; k < 3; ++k)
+        if (finite(prescribed[k])) velocity[k] = prescribed[k];
+}
+
+// Velocity from the acceleration and the boundary conditions
 void update_velocity(Fields& f, Real dt);
 
 // Internal energy from the stress and the viscous heating. Has to run before

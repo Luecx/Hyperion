@@ -15,6 +15,55 @@ Config settings(Real h,Real dt) {
 std::vector<ResultParticle> ordered(Solver& s) {
     auto p=s.download();std::sort(p.begin(),p.end(),[](auto a,auto b){return a.id<b.id;}); return p;
 }
+// A block between a clamped layer and a moving one, with one layer that can only
+// slide. A free particle flies past, so that the sorting really changes the order.
+void test_boundary_conditions(bool reuse) {
+    const Real dx=Real(0.1), free=nan_real, push=Real(-0.5);
+    Model m;
+    const Index solid=m.add_material({1,100,Real(0.25)});
+    for(int i=0;i<125;++i) {
+        const int layer=i%5;
+        Particle p{{dx*layer,dx*((i/5)%5),dx*(i/25)},{0,Real(0.2),Real(-0.1)},dx*dx*dx,solid};
+        if(layer==0) p.prescribed_velocity={0,0,0};
+        if(layer==1) p.prescribed_velocity={0,free,free};
+        if(layer==4) p.prescribed_velocity={push,free,0};
+        m.add_particle(p);
+    }
+    m.add_particle({{-2,Real(1.2),0},{20,0,0},dx*dx*dx,solid});
+
+    Config c=settings(Real(0.13),Real(0.001));
+    c.reuse=reuse; c.skin=Real(0.01);
+    Solver s(m,c);
+    const auto start=ordered(s);
+    for(const auto& q:start) {
+        const Vec3 given=m.particles()[q.id].prescribed_velocity, initial=m.particles()[q.id].velocity;
+        for(int k=0;k<3;++k) require(q.v[k]==(sph::finite(given[k])?given[k]:initial[k]),"boundary condition at the start");
+    }
+    s.run(1);
+    const auto first=s.download();
+    const int steps=200;
+    s.run(steps-1);
+    const auto last=s.download();
+    bool moved=false;
+    for(size_t i=0;i<last.size();++i) moved=moved||last[i].id!=first[i].id;
+    require(moved,"particles were never sorted into another order");
+
+    bool stressed=false, slides=false;
+    for(const auto& q:ordered(s)) {
+        const Particle& p=m.particles()[q.id];
+        for(int k=0;k<3;++k) if(sph::finite(p.prescribed_velocity[k])) {
+            const Real v=p.prescribed_velocity[k], x=p.position[k]+v*(steps*c.dt);
+            require(q.v[k]==v,"prescribed velocity changed");
+            require(v==0?q.x[k]==x:std::abs(q.x[k]-x)<Real(1e-5),"wrong prescribed motion");
+        }
+        const int layer=int(q.id)%5;
+        if(q.id<125 && layer==0) stressed=stressed||std::abs(q.stress.xx())>Real(0.1);
+        if(q.id<125 && layer==1) slides=slides||(std::abs(q.x.y()-p.position.y())>Real(1e-3)&&q.v.y()!=p.velocity.y());
+    }
+    require(stressed,"the clamped layer feels no stress");
+    require(slides,"free directions do not move or do not react to forces");
+}
+
 int main() try {
     int devices=0;if(cudaGetDeviceCount(&devices)!=cudaSuccess||devices==0){std::cout<<"SKIP: no CUDA device\n";return 77;}
     // Translation exceeds the skin several times. Checks that the rebuilds in
@@ -94,5 +143,8 @@ int main() try {
     require(one.size()==1 && std::abs(one[0].x.x()-Real(0.0125))<Real(1e-6),"empty neighbor list failed");
     require(one[0].rho==1 && one[0].stress.xx()==0,"isolated particle state changed");
 
-    std::cout<<"PASS: reusable Verlet list, forced rebuilds, fresh-CSR comparison\n";return 0;
+    test_boundary_conditions(true);
+    test_boundary_conditions(false);
+
+    std::cout<<"PASS: reusable Verlet list, forced rebuilds, fresh-CSR comparison, boundary conditions\n";return 0;
 } catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

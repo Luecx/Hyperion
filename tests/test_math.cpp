@@ -52,6 +52,9 @@ int main() try {
     check(s.xx()==1&&s.yy()==1&&s.zz()==1&&s.xy()==0,"hydrostatic stress rotation");
     Model model;auto m=model.add_material({1,100,Real(0.25)});model.add_particle({{}, {},1,m});
     bool threw=false;try{model.add_particle({{}, {},1,42});}catch(const std::invalid_argument&){threw=true;}check(threw,"model rejects invalid material");
+    for(Real v:model.particles()[0].prescribed_velocity.data)check(v!=v,"particles are free by default");
+    threw=false;try{model.add_particle({{}, {},1,m,{0,nan_real,std::numeric_limits<Real>::infinity()}});}catch(const std::invalid_argument&){threw=true;}check(threw,"model rejects infinite prescribed velocity");
+    model.add_particle({{}, {},1,m,{0,nan_real,2}});
     std::cout<<"PASS: Morton (100,000 random coordinates), boundaries, cubic kernel, elastic update, model in "<<sizeof(Real)*8<<" bit precision\n";
     return 0;
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

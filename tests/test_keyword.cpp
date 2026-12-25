@@ -102,6 +102,45 @@ int main() try {
         require(rejected,"invalid velocity accepted");
     }
 
+    // Constraints: fixed-width, comma-separated and short cards, two cards for one node
+    const std::string block =
+        "*PART\nSolid\n1,1,7\n*MAT_ELASTIC\n7,2,100,0.3\n"
+        "*ELEMENT_SPH\n42,1,2\n43,1,2\n44,1,2\n45,1,2\n"
+        "*NODE\n42,0,0,0\n43,1,0,0\n44,2,0,0\n45,3,0,0\n46,4,0,0\n";
+    {
+        std::ofstream out(path);
+        out << block << "*BOUNDARY_SPC_NODE\n";
+        for(int v : {42,0,1,1,1,1,1,1}) out << std::setw(10) << v;
+        out << "\n" << std::setw(10) << 43 << std::setw(20) << 1 << "\n" // blank CID, nothing after DOFX
+            << "44,0,1,0,0,0,0,0\n44,0,0,0,1,0,0,0\n"
+            << "*INITIAL_VELOCITY_NODE\n43,4,5,6\n*END\n";
+    }
+    const auto constrained = read_keyword(path);
+    const auto locked = [&](size_t i, bool x, bool y, bool z) {
+        const Vec3 v = constrained.model.particles()[i].prescribed_velocity;
+        const bool expected[3] = {x,y,z};
+        for(int k=0;k<3;++k) if(expected[k] ? v[k]!=0 : v[k]==v[k]) return false;
+        return true;
+    };
+    require(locked(0,true,true,true),"wrong clamped node");
+    require(locked(1,true,false,false),"wrong short constraint card");
+    require(locked(2,true,false,true),"two constraint cards do not add up");
+    require(locked(3,false,false,false),"node without a card is constrained");
+
+    // Reject local coordinates, unknown values and nodes, and other variants
+    for(const char* cards : {"*BOUNDARY_SPC_NODE\n42,3,1,1,1,0,0,0", "*BOUNDARY_SPC_NODE\n42,0,2,0,0,0,0,0",
+                             "*BOUNDARY_SPC_NODE\n999,0,1,1,1,0,0,0", "*BOUNDARY_SPC_NODE\n46,0,1,1,1,0,0,0",
+                             "*BOUNDARY_SPC_NODE\n42", "*BOUNDARY_SPC_SET\n1,0,1,1,1,0,0,0",
+                             "*BOUNDARY_SPC_NODE_BIRTH_DEATH\n42,0,1,1,1,0,0,0\n0,1"}) {
+        {
+            std::ofstream out(path);
+            out << block << cards << "\n*END\n";
+        }
+        bool rejected=false;
+        try { read_keyword(path); } catch(const std::exception&) { rejected=true; }
+        require(rejected,"invalid constraint accepted");
+    }
+
     {
         std::ofstream out(path);
         out << "*ELEMENT_SPH\n42,1,2\n*END\n";
@@ -110,7 +149,7 @@ int main() try {
     try { read_keyword(path); } catch (const std::exception&) { rejected = true; }
     require(rejected, "missing references were accepted");
 
-    std::cout << "PASS: keyword geometry, mass, density, h/dt, Johnson-Cook/EOS, initial velocities, missing references\n";
+    std::cout << "PASS: keyword geometry, mass, density, h/dt, Johnson-Cook/EOS, initial velocities, constraints, missing references\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

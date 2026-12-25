@@ -118,6 +118,76 @@ void test_material(const Gruneisen& eos, const JohnsonCook& strength, JohnsonCoo
     require(von_mises(p.deviator)==0 && p.plastic_increment==0 && p.state()[0]==strain,"failed particle");
 }
 
+// Water: pressure from the density, shear stress from the current rate of deformation
+void test_fluid() {
+    const Real inf=std::numeric_limits<Real>::infinity();
+    const TaitEos tait{1480};
+    Real p=1, c=0;
+    tait_pressure(tait,1000,1000,p,c);
+    require(p==0 && c==1480,"Tait reference state");
+
+    // Exact values for gamma = 2: p = rho0 c0^2 / 2 * (ratio^2 - 1), c = c0 sqrt(ratio)
+    tait_pressure({3,2},2,Real(4.5),p,c);
+    require(close(p,Real(36.5625)) && close(c,Real(4.5)),"Tait compression");
+    tait_pressure({3,2},2,Real(0.5),p,c);
+    require(close(p,Real(-8.4375)) && close(c,Real(1.5)),"Tait expansion");
+
+    // The sound speed belongs to the slope of the pressure
+    Real high=0, low=0, unused=0;
+    const Real d=sizeof(Real)==sizeof(float) ? Real(4e-3) : Real(1e-5);
+    tait_pressure({2},1,Real(1.1),p,c);
+    tait_pressure({2},1,Real(1.1)+d,high,unused);
+    tait_pressure({2},1,Real(1.1)-d,low,unused);
+    require(p>0 && c>2 && close(c*c,(high-low)/(2*d),Real(2e-3)),"Tait sound speed");
+
+    for (Real rho : {Real(0),Real(-1),inf,nan_real,max_real}) { // the last one overflows
+        tait_pressure(tait,1000,rho,p,c);
+        require(invalid(p) && invalid(c),"Tait invalid density");
+    }
+
+    // Simple shear with rate 3, and the same with a rotation added on top
+    const Real mu=2;
+    Mat3 shear{}, rotation{}, volume{};
+    shear(0,1)=3;
+    rotation(0,1)=5; rotation(1,0)=-5;
+    volume(0,0)=volume(1,1)=volume(2,2)=4;
+    for (const Mat3& L : {shear,shear+rotation}) {
+        const Sym3 s=newtonian_stress(mu,L);
+        require(s.xy()==mu*3 && s.xx()==0 && s.yy()==0 && s.zz()==0 && s.xz()==0 && s.yz()==0,"simple shear");
+    }
+    require(von_mises(newtonian_stress(mu,rotation))==0,"rotation causes friction");
+    require(von_mises(newtonian_stress(mu,volume))==0,"volume change causes friction");
+    for (Real v : newtonian_stress(mu,shear*nan_real).data) require(invalid(v),"NaN velocity gradient");
+    for (Real v : newtonian_stress(mu,shear*max_real).data) require(invalid(v),"viscous stress overflow");
+
+    // As a material: the stress vanishes as soon as the fluid stops deforming
+    const Material water=Material(1000).add(tait).add(NewtonianViscosity{mu});
+    Point point(water);
+    point.density=1000;
+    water.init(point.point(water,0),point.state());
+    require(point.energy==0 && point.pressure==0 && point.sound_speed==1480,"start values of the fluid");
+    point.L=shear;
+    point.density=1010;
+    for (int step=0;step<3;++step) {
+        water.update(point.point(water,1),point.state());
+        require(point.deviator.xy()==mu*3 && point.pressure>0 && point.plastic_increment==0,"stress of the fluid");
+    }
+    point.L={};
+    water.update(point.point(water,1),point.state());
+    require(von_mises(point.deviator)==0,"fluid at rest carries shear");
+    point.density=0;
+    water.update(point.point(water,1),point.state());
+    require(invalid(total_stress(point.pressure,point.deviator).xx()),"invalid density does not reach the stress");
+
+    for (Real v : {Real(0),Real(-1),inf,nan_real}) {
+        require(rejects([&]{ Material(1).add(TaitEos{v}); }),"invalid Tait sound speed accepted");
+        require(rejects([&]{ Material(1).add(TaitEos{1,v}); }),"invalid Tait exponent accepted");
+    }
+    for (Real v : {Real(-1),inf,nan_real})
+        require(rejects([&]{ Material(1).add(NewtonianViscosity{v}); }),"invalid viscosity accepted");
+    Material(1).add(NewtonianViscosity{0});
+}
+
 int main() try {
     Gruneisen eos{2,Real(1.2),0,0,Real(1.5),Real(0.2),0};
     Real p = 0, c = 0;
@@ -249,8 +319,9 @@ int main() try {
     require(q.pair(d,approaching,1,1,1)>0 && close(q.pair(d,approaching,2,3,1),(3/Real(1.01)+2/(Real(1.01)*Real(1.01)))/2) && dot(approaching,kernel_grad(d,1))>0,"viscous heating");
 
     test_material(eos,m,damage_law);
+    test_fluid();
 
-    std::cout << "PASS: EOS, sound speed, strength, damage, spall, viscosity, material as a list of models\n";
+    std::cout << "PASS: EOS, sound speed, strength, damage, spall, viscosity, fluid, material as a list of models\n";
     return 0;
 } catch(const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -83,6 +83,7 @@ struct Pair {
         set(f.position, Vec3{});
         set_first(f.position, {Real(0.5), 0, 0});
         set(f.velocity, Vec3{});
+        set(f.prescribed_velocity, Vec3{nan_real, nan_real, nan_real});
         set(f.mass, Real(1));
         set(f.density, material.density());
         set(f.pressure, Real(0));
@@ -229,6 +230,16 @@ void test_step() {
         expect("correction",          m, velocity, at(Stage::correction, &Fields::correction, nan_sym));
         expect("acceleration",        m, velocity, at(Stage::forces, &Fields::acceleration, Vec3{0, nan_real, 0}));
         expect("velocity overflow",   m, velocity, at(Stage::forces, &Fields::acceleration, Vec3{infinite, 0, 0}));
+
+        // A boundary condition in x must not hide an error in the free directions
+        expect("free direction",      m, velocity, both(
+            at(Stage::start, &Fields::prescribed_velocity, Vec3{0, nan_real, nan_real}),
+            at(Stage::forces, &Fields::acceleration, Vec3{0, nan_real, 0})));
+        // Without a free direction the next quantity that uses the value shows it
+        const Change clamped = [](Fields& f, Stage now) { if (now == Stage::start) set(f.prescribed_velocity, Vec3{}); };
+        expect("clamped, correction", m, energy,   both(clamped, at(Stage::correction, &Fields::correction, nan_sym)));
+        expect("clamped, stress",     m, energy,   both(clamped, at(Stage::correction, &Fields::stress, nan_sym)));
+        expect("clamped, position",   m, energy,   both(clamped, at(Stage::correction, &Fields::position, Vec3{nan_real, 0, 0})));
 
         // Invalid input of the forces
         expect("position NaN",        m, velocity, at(Stage::correction, &Fields::position, Vec3{nan_real, 0, 0}));
