@@ -1,5 +1,7 @@
 #include "kernels/kernels.hpp"
-#include "core/correction.hpp"
+#include "core/gradient_correction.hpp"
+#include "core/smoothing_kernel.hpp"
+#include "core/stress_force.hpp"
 
 namespace sph {
 
@@ -27,13 +29,13 @@ __global__ void compute_correction_kernel(
         for (Offset e = offsets[i]; e < offsets[i+1]; ++e) {
             const int j = neighbors[e];
             const Vec3 d = position[i] - position[j];
-            const Vec3 g = grad_kernel(d, h);
+            const Vec3 g = smoothing_kernel_gradient(d, h);
             if (gradients) gradients[e] = valid ? g : Vec3{};
             if (enabled && valid && (g.x != 0 || g.y != 0 || g.z != 0))
-                add_moment(M, d, g, mass[j] / density[i]);
+                add_to_moment(M, d, g, mass[j] / density[i]);
         }
 
-        if (enabled && valid && !regularized_moment(M,B)) {
+        if (enabled && valid && !gradient_correction(M,B)) {
             capture_failure(failure,i,FailureStage::correction,FailureReason::correction_matrix,invalid_state);
             if (correction_errors) atomicAdd(correction_errors,1);
         }

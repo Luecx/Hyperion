@@ -1,4 +1,5 @@
 #include "kernels/kernels.hpp"
+#include "core/smoothing_kernel.hpp"
 
 namespace sph {
 
@@ -20,7 +21,7 @@ __global__ void add_viscosity_kernel(
     for (Offset e = offsets[i]; e < offsets[i+1]; ++e) {
         const int j = neighbors[e];
         const Vec3 d = xi - position[j];
-        const Vec3 g = gradients ? gradients[e] : grad_kernel(d, h);
+        const Vec3 g = gradients ? gradients[e] : smoothing_kernel_gradient(d, h);
         if (g.x == 0 && g.y == 0 && g.z == 0) continue;
         const Vec3 dv = vi - velocity[j];
         const Real pi_ij = viscous_pair(viscosity, d, dv, h,

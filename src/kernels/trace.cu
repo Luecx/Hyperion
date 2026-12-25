@@ -1,5 +1,6 @@
 #include "kernels/kernels.hpp"
-#include "core/correction.hpp"
+#include "core/gradient_correction.hpp"
+#include "core/smoothing_kernel.hpp"
 
 namespace sph {
 
@@ -27,7 +28,7 @@ __global__ void trace_before_kernel(
     TraceRecord r{};
     r.step=step; r.particle=ids[i]; r.material=material[i]; r.sorted_index=i;
     r.x=x[i]; r.v=v[i]; r.density_before=rho[i]; r.energy_before=energy[i];
-    r.density_sum=rho_sum[i]; r.density_self=mass[i]*kernel(Real(0),h);
+    r.density_sum=rho_sum[i]; r.density_self=mass[i]*smoothing_kernel(Real(0),h);
     r.stress_before=stress[i]; r.history_before=read_history(plastic_strain,damage,failed,i);
     r.correction=correction[i]; r.gradient=L[i];
     r.correction_enabled=renormalize;
@@ -35,16 +36,16 @@ __global__ void trace_before_kernel(
     for (Offset e=offsets[i];e<offsets[i+1];++e) {
         const int j=neighbors[e];
         const Vec3 d=x[i]-x[j];
-        const Vec3 g=grad_kernel(d,h);
+        const Vec3 g=smoothing_kernel_gradient(d,h);
         if (g.x==0 && g.y==0 && g.z==0) continue;
         ++r.active_neighbors;
         if (!finite(rho[i]) || rho[i]<=0) continue;
         const Real w=mass[j]/rho[i];
-        add_moment(r.moment,d,g,w);
+        add_to_moment(r.moment,d,g,w);
         outer_add(r.raw_gradient,v[j]-v[i],g,w);
     }
     Sym3 unused{};
-    r.correction_failed=renormalize && finite(rho[i]) && rho[i]>0 && !regularized_moment(r.moment,unused);
+    r.correction_failed=renormalize && finite(rho[i]) && rho[i]>0 && !gradient_correction(r.moment,unused);
     records[*accepted-1]=r;
 }
 

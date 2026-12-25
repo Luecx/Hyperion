@@ -12,7 +12,7 @@ __global__ void compute_density_sum_kernel(
     const int i=int(blockIdx.x)*blockDim.x+threadIdx.x;
     if (i>=n || !*step_active) return;
     const Vec3 xi=position[i];
-    Real rho=mass[i]*kernel(Real(0),h);
+    Real rho=mass[i]*smoothing_kernel(Real(0),h);
     for (Offset e=offsets[i];e<offsets[i+1];++e) {
         const int j=neighbors[e];
         // CSR excludes the particle itself.

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/types.hpp"
+#include "core/math.hpp"
 #include "materials/material.hpp"
 #include "materials/linear_eos.hpp"
 #include "materials/linear_elastic.hpp"

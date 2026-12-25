@@ -1,5 +1,5 @@
 #pragma once
-#include "core/types.hpp"
+#include "core/math.hpp"
 #include <array>
 #include <stdexcept>
 #include <cstdint>

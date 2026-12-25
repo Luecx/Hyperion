@@ -1,5 +1,6 @@
 #include "kernels/kernels.hpp"
-#include "core/correction.hpp"
+#include "core/smoothing_kernel.hpp"
+#include "core/stress_force.hpp"
 
 namespace sph {
 
@@ -26,9 +27,9 @@ __global__ void compute_momentum_kernel(
     const Vec3 xi = position[i];
     for (Offset e = offsets[i]; e < offsets[i+1]; ++e) {
         int j = neighbors[e];
-        Vec3 g = gradients ? gradients[e] : grad_kernel(xi - position[j], h);
+        Vec3 g = gradients ? gradients[e] : smoothing_kernel_gradient(xi - position[j], h);
         if (g.x == 0 && g.y == 0 && g.z == 0) continue;
-        a = a + pair_matvec(own, weighted[j], g) * mass[j];
+        a = a + stress_acceleration(own, weighted[j], g) * mass[j];
     }
 
     acceleration[i] = a;

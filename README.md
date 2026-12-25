@@ -101,6 +101,11 @@ compares a 6 km/s aluminium plate impact with the exact Hugoniot state.
 
 ## Read the code
 
+- `src/core/math.hpp`: vectors and 3x3 matrices; `types.hpp` holds the number types and `SPH_HD`.
+- `src/core/smoothing_kernel.hpp`: the SPH weight function W and its gradient.
+- `src/core/gradient_correction.hpp`: repairs SPH gradients where neighbors are missing.
+- `src/core/stress_force.hpp`: acceleration and heating caused by stress.
+- `src/core/grid_cell.hpp`: cells of the neighbor search grid and their sort keys.
 - `src/core/fields.hpp`: all GPU-owned arrays, element types, initial lengths, and lifetime groups.
 - `src/core/field.hpp`: generic owning GPU buffer (allocation, capacity, resize, swap).
 - `src/solver/solver.cu`: rebuild sequence, physical step sequence, one-time initialization.

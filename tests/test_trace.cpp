@@ -1,3 +1,4 @@
+#include "core/smoothing_kernel.hpp"
 #include "io/trace_csv.hpp"
 #include "core/density.hpp"
 #include <algorithm>
@@ -17,10 +18,10 @@ int main() try {
     r.density_after=Real(0.5);
     r.density_sum=Real(0.75);
     r.density_self=Real(0.125);
-    if (density_contribution({0,0,0},2,1)!=2*kernel(0,1)
+    if (density_contribution({0,0,0},2,1)!=2*smoothing_kernel(0,1)
         || density_contribution({2,0,0},2,1)!=0
         || density_contribution({Real(2.1),0,0},2,1)!=0
-        || density_contribution({1,0,0},2,1)!=2*kernel(1,1))
+        || density_contribution({1,0,0},2,1)!=2*smoothing_kernel(1,1))
         throw std::runtime_error("incorrect density kernel support or self contribution");
     std::ostringstream header, row;
     trace_csv_header(header);

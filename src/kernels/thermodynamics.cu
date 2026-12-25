@@ -1,5 +1,6 @@
 #include "kernels/kernels.hpp"
 #include "core/density.hpp"
+#include "core/stress_force.hpp"
 #include "materials/deviator.hpp"
 
 namespace sph {

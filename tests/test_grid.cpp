@@ -1,3 +1,4 @@
+#include "core/smoothing_kernel.hpp"
 #include "kernels/kernels.hpp"
 #include "materials/models.hpp"
 #include <algorithm>
@@ -184,7 +185,7 @@ int main() try {
     trace_after(bad);
     auto tr=read(bad.trace_records)[0];
     require(tr.step==124 && tr.particle==0 && tr.density_before==1 &&
-        tr.density_after==1 && tr.density_sum==kernel(0,1) && tr.density_self==kernel(0,1) && !tr.correction_failed && tr.active_neighbors==0 &&
+        tr.density_after==1 && tr.density_sum==smoothing_kernel(0,1) && tr.density_self==smoothing_kernel(0,1) && !tr.correction_failed && tr.active_neighbors==0 &&
         tr.error_flags==invalid_state && trace(tr.gradient)==2000,
         "incorrect trace record on material failure");
     // Density diagnostic against a brute-force mass sum. Deliberately include
@@ -212,10 +213,10 @@ int main() try {
     for(size_t i=0;i<ds.N;++i) {
         Real expected=0;
         for(size_t j=0;j<ds.N;++j)
-            expected+=dm[j]*kernel(std::sqrt(dot(dp[i]-dp[j],dp[i]-dp[j])),Real(1));
+            expected+=dm[j]*smoothing_kernel(std::sqrt(dot(dp[i]-dp[j],dp[i]-dp[j])),Real(1));
         require(std::abs(actual_density[i]-expected)<Real(1e-5),"density sum differs from brute force");
     }
-    require(actual_density.back()==dm.back()*kernel(0,1),"isolated particle self density");
+    require(actual_density.back()==dm.back()*smoothing_kernel(0,1),"isolated particle self density");
     std::cout << "PASS: sparse grid, CSR vs brute force, permutation, moving and invalid coordinates\n";
     return 0;
 } catch(const std::exception& e) {

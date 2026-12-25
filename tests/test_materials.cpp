@@ -1,3 +1,4 @@
+#include "core/smoothing_kernel.hpp"
 #include "core/viscosity.hpp"
 #include "materials/gruneisen.hpp"
 #include "materials/johnson_cook.hpp"
@@ -102,7 +103,7 @@ int main() try {
     const Viscosity q{1,2};
     const Vec3 d{1,0,0}, approaching{-1,0,0};
     require(viscous_pair(q,d,{1,0,0},1,1,1)==0 && viscous_pair(q,d,{0,1,0},1,1,1)==0,"viscosity without approach");
-    require(viscous_pair(q,d,approaching,1,1,1)>0 && dot(approaching,grad_kernel(d,1))>0,"viscous heating");
+    require(viscous_pair(q,d,approaching,1,1,1)>0 && dot(approaching,smoothing_kernel_gradient(d,1))>0,"viscous heating");
 
     // Materials are assembled at runtime from independent models.
     Material fluid(1);

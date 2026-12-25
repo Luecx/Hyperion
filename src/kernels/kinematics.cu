@@ -1,4 +1,4 @@
-#include "core/correction.hpp"
+#include "core/smoothing_kernel.hpp"
 #include "kernels/kernels.hpp"
 #include "kernels/launch.hpp"
 
@@ -39,7 +39,7 @@ __global__ void compute_kinematics_kernel(
     for (Offset e = neighbors.offsets[i]; e < neighbors.offsets[i + 1]; ++e) {
         const int  j     = neighbors.indices[e];
         const Vec3 gradW = neighbors.gradients ? neighbors.gradients[e]
-                                               : grad_kernel(xi - position[j], h);
+                                               : smoothing_kernel_gradient(xi - position[j], h);
 
         // The list also holds particles just outside the kernel support.
         if (gradW.x == 0 && gradW.y == 0 && gradW.z == 0) continue;
