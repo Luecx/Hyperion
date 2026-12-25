@@ -106,6 +106,7 @@ compares a 6 km/s aluminium plate impact with the exact Hugoniot state.
 - `src/solver/solver.cu`: rebuild sequence, physical step sequence, one-time initialization.
 - `src/solver/dispatch.cu`: batching, device validity gate and retries, error handling.
 - `src/kernels/*.cu`: functions taking only the raw device pointers required; small host launch functions take Fields.
+- `src/kernels/launch.hpp`: neighbor list view and thread index shared by the kernels.
 - `src/kernels/viscosity.cu`: artificial viscosity.
 - `src/kernels/thermodynamics.cu`: energy, density and total stress, common to all materials.
 - `src/materials/material.hpp`: phases and runtime material definition.
