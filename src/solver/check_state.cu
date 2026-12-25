@@ -84,7 +84,8 @@ void check_state(
           uint64_t  step) {
 
     const int n = int(f.N);
-    check_state_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    check_state_kernel<<<blocks(n, threads), threads>>>(
         f.velocity, f.energy, f.density, f.stress, f.position, f.id,
         grid, step, f.status);
     SPH_CUDA(cudaGetLastError());

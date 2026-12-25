@@ -17,7 +17,8 @@ __global__ void gruneisen_kernel(
 
 void launch(Fields& f, const Field<ModelRow<Gruneisen>>& table, Real) {
     const int n = int(f.N);
-    gruneisen_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    gruneisen_kernel<<<blocks(n, threads), threads>>>(
         n, f.material, table, f.density, f.energy, f.pressure, f.sound_speed);
     SPH_CUDA(cudaGetLastError());
 }

@@ -28,7 +28,8 @@ __global__ void assemble_stress_kernel(
 
 void assemble_stress(Fields& f) {
     const int n = int(f.N);
-    assemble_stress_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    assemble_stress_kernel<<<blocks(n, threads), threads>>>(
         f.pressure, f.deviator, f.stress);
     SPH_CUDA(cudaGetLastError());
 }

@@ -19,7 +19,8 @@ __global__ void linear_elastic_kernel(
 
 void launch(Fields& f, const Field<ModelRow<LinearElastic>>& table, Real dt) {
     const int n = int(f.N);
-    linear_elastic_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    linear_elastic_kernel<<<blocks(n, threads), threads>>>(
         n, f.material, table, f.velocity_grad, f.failed, f.deviator, f.plastic_increment, dt);
     SPH_CUDA(cudaGetLastError());
 }

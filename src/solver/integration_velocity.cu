@@ -22,7 +22,8 @@ __global__ void update_velocity_kernel(
 
 void update_velocity(Fields& f, Real dt) {
     const int n = int(f.N);
-    update_velocity_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    update_velocity_kernel<<<blocks(n, threads), threads>>>(
         f.acceleration, dt, f.velocity);
     SPH_CUDA(cudaGetLastError());
 }

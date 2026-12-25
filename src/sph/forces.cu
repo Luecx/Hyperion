@@ -82,7 +82,8 @@ void compute_forces(
     const Viscosity&    viscosity,
           Real          h) {
 
-    compute_forces_kernel<<<blocks(int(f.N)), threads>>>(
+    constexpr int threads = 32;
+    compute_forces_kernel<<<blocks(int(f.N), threads), threads>>>(
         f.position,
         f.velocity,
         f.mass,

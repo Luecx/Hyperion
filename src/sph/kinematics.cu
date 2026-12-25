@@ -27,7 +27,8 @@ __global__ void compute_kinematics_kernel(
 
 void compute_kinematics(Fields& f, const NeighborList& neighbors, Real h) {
     const int n = int(f.N);
-    compute_kinematics_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 32;
+    compute_kinematics_kernel<<<blocks(n, threads), threads>>>(
         n, f.position, f.velocity, f.mass, f.density, f.correction, neighbors, h,
         f.velocity_grad);
     SPH_CUDA(cudaGetLastError());

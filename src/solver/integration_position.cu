@@ -44,7 +44,8 @@ void update_positions(
     const Real limit = Real(0.49) * skin;
 
     const int n = int(f.N);
-    update_positions_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    update_positions_kernel<<<blocks(n, threads), threads>>>(
         f.velocity, f.reference_pos, dt, limit * limit,
         f.position, f.status);
     SPH_CUDA(cudaGetLastError());

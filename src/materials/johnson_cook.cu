@@ -25,7 +25,8 @@ __global__ void johnson_cook_kernel(
 
 void launch(Fields& f, const Field<ModelRow<JohnsonCook>>& table, Real dt) {
     const int n = int(f.N);
-    johnson_cook_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    johnson_cook_kernel<<<blocks(n, threads), threads>>>(
         n, f.material, table, f.velocity_grad, f.energy, f.failed, f.deviator,
         f.states.at(plastic_strain_state), f.plastic_increment, dt);
     SPH_CUDA(cudaGetLastError());

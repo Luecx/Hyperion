@@ -76,7 +76,8 @@ void ParticleOrder::compute(
     const int n = int(keys_.size());
 
     // Key and current index of each particle
-    compute_keys_kernel<<<blocks(n), threads>>>(position, grid, keys_, indices_);
+    constexpr int threads = 256;
+    compute_keys_kernel<<<blocks(n, threads), threads>>>(position, grid, keys_, indices_);
     SPH_CUDA(cudaGetLastError());
 
     // Sort by key. The indices move along and become the permutation.
@@ -99,7 +100,8 @@ void ParticleOrder::apply(
     const int n = int(permutation.size());
 
     // Write the sorted values into the buffer, then exchange both fields
-    apply_order_kernel<<<blocks(n), threads>>>(permutation, values, buffer);
+    constexpr int threads = 256;
+    apply_order_kernel<<<blocks(n, threads), threads>>>(permutation, values, buffer);
     SPH_CUDA(cudaGetLastError());
     values.swap(buffer);
 }

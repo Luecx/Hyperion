@@ -28,7 +28,8 @@ __global__ void johnson_cook_damage_kernel(
 
 void launch(Fields& f, const Field<ModelRow<JohnsonCookDamage>>& table, Real dt) {
     const int n = int(f.N);
-    johnson_cook_damage_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    johnson_cook_damage_kernel<<<blocks(n, threads), threads>>>(
         n, f.material, table, f.pressure, f.energy, f.plastic_increment, f.deviator,
         f.states.at(damage_state), f.failed, dt);
     SPH_CUDA(cudaGetLastError());

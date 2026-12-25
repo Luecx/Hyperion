@@ -78,7 +78,8 @@ void NeighborList::build(
     const int n = int(counts_.size()) - 1;
     if (position.size() != size_t(n)) throw std::invalid_argument("neighbor list: wrong number of particles");
 
-    count_neighbors_kernel<<<blocks(n), threads>>>(n, position, grid, radius, counts_);
+    constexpr int count_threads = 256;
+    count_neighbors_kernel<<<blocks(n, count_threads), count_threads>>>(n, position, grid, radius, counts_);
     SPH_CUDA(cudaGetLastError());
 
     // The running sum of the counts gives the start of each row
@@ -94,7 +95,8 @@ void NeighborList::build(
     neighbors.malloc_gpu();
 
     SPH_CUDA(cudaMemsetAsync(mismatch_.gpu(), 0, sizeof(int), 0));
-    store_neighbors_kernel<<<blocks(n), threads>>>(n, position, grid, radius, *this, mismatch_);
+    constexpr int store_threads = 32;
+    store_neighbors_kernel<<<blocks(n, store_threads), store_threads>>>(n, position, grid, radius, *this, mismatch_);
     SPH_CUDA(cudaGetLastError());
 
     mismatch_.sync_cpu();

@@ -16,11 +16,10 @@ inline void cuda_check(cudaError_t result, const char* operation) {
 // SPH_CUDA(cudaMalloc(&pointer, bytes));
 #define SPH_CUDA(...) ::sph::cuda_check((__VA_ARGS__), #__VA_ARGS__)
 
-// Number of threads per block, used by all kernels
-constexpr int threads = 256;
-
-// Number of blocks needed to give each of n elements its own thread
-inline int blocks(int n) { return n / threads + (n % threads != 0); }
+// Number of blocks needed to give each of n elements its own thread, for the given
+// number of threads per block. Each launch chooses this number itself. Measured
+// on the GPU, 32 is much faster than 256 for kernels that loop over the neighbor list.
+inline int blocks(int n, int threads) { return n / threads + (n % threads != 0); }
 
 #ifdef __CUDACC__
 // Index of the current thread in a one-dimensional kernel launch

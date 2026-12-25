@@ -106,7 +106,8 @@ void CellGrid::build(
         throw std::invalid_argument("cell grid: wrong number of particles");
 
     // The first particle of each cell gives the start of that cell
-    mark_starts_kernel<<<blocks(n), threads>>>(n, sorted_keys, starts_);
+    constexpr int threads = 256;
+    mark_starts_kernel<<<blocks(n, threads), threads>>>(n, sorted_keys, starts_);
     SPH_CUDA(cudaGetLastError());
 
     size_t bytes = workspace_.size();
@@ -129,9 +130,9 @@ void CellGrid::build(
     neighbors.resize_discard(size_t(count_) * max_neighbors);
     neighbors.malloc_gpu();
 
-    store_cell_keys_kernel<<<blocks(count_), threads>>>(n, sorted_keys, *this);
+    store_cell_keys_kernel<<<blocks(count_, threads), threads>>>(n, sorted_keys, *this);
     SPH_CUDA(cudaGetLastError());
-    connect_cells_kernel<<<blocks(count_), threads>>>(position, *this);
+    connect_cells_kernel<<<blocks(count_, threads), threads>>>(position, *this);
     SPH_CUDA(cudaGetLastError());
 }
 

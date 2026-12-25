@@ -29,7 +29,8 @@ __global__ void update_density_kernel(
 
 void update_density(Fields& f, Real dt) {
     const int n = int(f.N);
-    update_density_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    update_density_kernel<<<blocks(n, threads), threads>>>(
         f.velocity_grad, dt, f.density);
     SPH_CUDA(cudaGetLastError());
 }

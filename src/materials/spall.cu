@@ -16,7 +16,8 @@ __global__ void spall_kernel(
 
 void launch(Fields& f, const Field<ModelRow<SpallCutoff>>& table, Real) {
     const int n = int(f.N);
-    spall_kernel<<<blocks(n), threads>>>(n, f.material, table, f.pressure, f.failed);
+    constexpr int threads = 256;
+    spall_kernel<<<blocks(n, threads), threads>>>(n, f.material, table, f.pressure, f.failed);
     SPH_CUDA(cudaGetLastError());
 }
 

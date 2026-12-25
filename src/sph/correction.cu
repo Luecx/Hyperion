@@ -43,14 +43,16 @@ __global__ void compute_weighted_stress_kernel(
 void compute_correction(Fields& f, const NeighborList& neighbors, Real h, bool enabled) {
     const int n = int(f.N);
 
-    compute_correction_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 32;
+    compute_correction_kernel<<<blocks(n, threads), threads>>>(
         n, f.position, f.mass, f.density, neighbors, f.correction, h, enabled);
     SPH_CUDA(cudaGetLastError());
 }
 
 void compute_weighted_stress(Fields& f) {
     const int n = int(f.N);
-    compute_weighted_stress_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    compute_weighted_stress_kernel<<<blocks(n, threads), threads>>>(
         n, f.stress, f.correction, f.density, f.weighted_stress);
     SPH_CUDA(cudaGetLastError());
 }

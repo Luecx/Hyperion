@@ -18,7 +18,8 @@ __global__ void linear_eos_kernel(
 
 void launch(Fields& f, const Field<ModelRow<LinearEos>>& table, Real dt) {
     const int n = int(f.N);
-    linear_eos_kernel<<<blocks(n), threads>>>(
+    constexpr int threads = 256;
+    linear_eos_kernel<<<blocks(n, threads), threads>>>(
         n, f.material, table, f.velocity_grad, f.density, f.pressure, f.sound_speed, dt);
     SPH_CUDA(cudaGetLastError());
 }
