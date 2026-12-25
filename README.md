@@ -66,6 +66,152 @@ The default smoothing length is 1.3 times the cube root of the median particle v
 Both can be overridden on the command line. The automatic h assumes comparable particle
 sizes and a common smoothing length. Input IDs are mapped to internal particle indices.
 
+## One time step
+
+```text
+FIELDS
+
+  symbol  field              meaning                            kept?
+  ------  -----------------  ---------------------------------  --------
+  x       position           position                           yes
+  v       velocity           velocity                           yes
+  m       mass               mass, never changes                yes
+  rho     density            density                            yes
+  e       energy             internal energy per mass           yes
+  p       pressure           pressure, positive in compression  yes
+  c       sound_speed        speed of sound                     yes
+  s       deviator           stress without pressure            yes
+  sigma   stress             total stress                       yes
+  eps     plastic_strain     plastic strain                     yes
+  D       damage             damage, from 0 to 1                yes
+  failed  failed             material has failed                yes
+  B       correction         correction of the kernel gradient  computed
+  S       weighted_stress    stress prepared for the forces     computed
+  a       acceleration       acceleration                       computed
+  q       energy_rate        heat from viscosity                computed
+  L       velocity_grad      velocity gradient                  computed
+  deps    plastic_increment  plastic strain of this step        computed
+
+
+ONE TIME STEP                             (*) loop over the neighbors j
+
+  Neighbors (*)
+      |     Finds all particles close enough to interact. The list includes
+      |     a small margin, so it stays valid for several steps. It is only
+      |     built again once a particle has moved too far.
+      |
+      |  neighbor list
+      v
+  Correction (*)
+      |     B = [ sum_j m_j/rho_i (x_j - x_i) gradW ]^-1
+      |
+      |     SPH computes derivatives as sums over the neighbors. At a surface
+      |     half of them are missing, so the result is wrong there. The sum in
+      |     brackets measures this error: it is the identity if everything is
+      |     fine. Multiplying a derivative by its damped inverse B repairs it.
+      |     Without enough neighbors B goes to zero instead of growing very
+      |     large.
+      |
+      |  B
+      v
+  Weighted stress
+      |     S = sigma B / rho^2
+      |
+      |     The part of the force that depends on one particle only. It is
+      |     computed once per particle here, instead of once for every pair
+      |     in the force loop. It has no physical meaning of its own.
+      |
+      |  S
+      v
+  Forces (*)
+      |     a = sum_j m_j (S_i + S_j - Pi) gradW
+      |     q = sum_j m_j/2 Pi (v_i - v_j) . gradW
+      |
+      |     Balance of momentum: differences in stress accelerate the
+      |     material. Particles push each other apart under pressure and pull
+      |     together under tension. Pi is the artificial viscosity, a friction
+      |     between approaching particles that keeps shocks stable. The motion
+      |     it takes away returns as heat q.
+      |
+      |  a, q
+      v
+  Velocity
+      |     v = v + dt a
+      |
+      |  v
+      v
+  Kinematics (*)
+      |     L = [ sum_j m_j/rho_i (v_j - v_i) gradW ] B
+      |
+      |     How the velocity changes in space, and thus how the material
+      |     deforms. L contains three things: the change of volume (its trace),
+      |     the change of shape and the rotation. All following steps up to the
+      |     total stress work on each particle alone.
+      |
+      |  L
+      v
+  Energy
+      |     e = e + dt (sigma : L / rho + q)
+      |
+      |     Balance of energy: the work done by the stress while the material
+      |     deforms, plus the heat from viscosity.
+      |
+      |  e
+      v
+  Density
+      |     rho = rho exp(-dt tr L)
+      |
+      |     Balance of mass: compression raises the density, expansion lowers
+      |     it. The exponential keeps it positive.
+      |
+      |  rho
+      v
+  Material
+      |     Turns the deformation into stress. Pressure (change of volume) and
+      |     deviator (change of shape) are computed separately. A material only
+      |     runs the models it uses.
+      |
+      +-- Equation of state    p, c = f(rho, e)
+      |                        Pressure from density and energy.
+      |
+      +-- Spall                p below the limit: failed
+      |                        The material tears under strong tension. After
+      |                        that it can only be compressed, not pulled.
+      |
+      +-- Strength             s = elastic step with L, limited by the yield stress
+      |                        Resistance against a change of shape. Whatever
+      |                        exceeds the yield stress becomes permanent
+      |                        deformation: deps, added up in eps.
+      |
+      +-- Damage               D = D + deps / fracture strain
+      |                        Plastic deformation uses up the material. At
+      |                        D = 1 it has failed and s stays zero.
+      |
+      |  p, c, s, eps, deps, D, failed
+      v
+  Total stress
+      |     sigma = s - p I
+      |
+      |     Puts both parts together again. Forces and energy use this stress
+      |     in the next time step.
+      |
+      |  sigma
+      v
+  Position
+      |     x = x + dt v
+      |
+      |     Uses the new velocity, which makes the time integration more
+      |     stable. Also checks whether the neighbor list is still valid.
+      |
+      |  x
+      v
+  Check
+      |     All values finite, rho > 0, x inside the grid? If not, the
+      |     simulation stops with an error message.
+      |
+      +--> next time step
+```
+
 ## Material pipeline
 
 A material is a density plus a set of independent models, chosen at runtime:
@@ -74,17 +220,7 @@ A material is a density plus a set of independent models, chosen at runtime:
     Material(rho).use(Gruneisen{...})   // no deviatoric stress
 
 Each model is its own kernel. It reads and writes fields and knows no other
-model. After forces and kinematics, every step runs in this order:
-
-| Step | Reads | Writes |
-|---|---|---|
-| energy | previous `stress` and `density`, gradient, `energy_rate` | `energy` |
-| density | gradient | `density` |
-| EOS | `density`, `energy` (linear EOS: gradient) | `pressure`, `sound_speed` |
-| spall | `pressure` | `pressure`, `failed` |
-| strength | gradient, `energy`, `failed` | `deviator`, `plastic_increment`, own state |
-| damage | `pressure`, `energy`, `deviator`, `plastic_increment` | `deviator`, `failed`, own state |
-| stress | `pressure`, `deviator` | `stress` = `deviator` - `pressure` I |
+model. The linear EOS reads the velocity gradient instead of `energy`.
 
 The order of phases is fixed because it is physical; the order of `use()` calls
 is irrelevant. A material has at most one model per phase, needs an EOS, and
