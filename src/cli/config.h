@@ -7,9 +7,8 @@
 namespace sph {
 
 // Limits that the command line and the solver both check
-constexpr Real min_skin        = Real(0.001);
-constexpr Real max_skin        = 1;
-constexpr int  max_check_every = 1024;
+constexpr Real min_skin = Real(0.001);
+constexpr Real max_skin = 1;
 
 // All settings of a run
 struct Config {
@@ -21,9 +20,8 @@ struct Config {
     bool      renormalize = true;  // correct the kernel gradients
 
     // Neighbor search
-    bool reuse       = true;       // keep the neighbor list for several steps
-    Real skin        = Real(0.1);  // extra search radius as a fraction of 2h, only used with reuse
-    int  check_every = 64;         // steps that are launched before the CPU waits for the GPU, only used with reuse
+    bool reuse = true;             // keep the neighbor list for several steps
+    Real skin  = Real(0.1);        // extra search radius as a fraction of 2h, only used with reuse
 
     // Output
     int         log_every = 100;   // steps between two lines of the table, 0 for no table

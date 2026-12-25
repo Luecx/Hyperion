@@ -7,10 +7,8 @@
 
 namespace sph {
 
-// First step of an iteration. Decides on the GPU whether the neighbor list is
-// still valid: if not, step_active is zero and all following steps do nothing.
-// Also computes the gradient correction, which is the identity if enabled is
-// false and NaN if it cannot be computed.
+// Correction of the kernel gradient. It is the identity if enabled is false and
+// NaN if it cannot be computed.
 void compute_correction(Fields& f, const NeighborList& neighbors, Real h, bool enabled);
 
 // Stress of each particle as used by compute_forces()

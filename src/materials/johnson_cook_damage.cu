@@ -6,10 +6,9 @@ namespace sph {
 __global__ void johnson_cook_damage_kernel(
     int n, const Field<Index> material, const Field<ModelRow<JohnsonCookDamage>> table,
     const Field<Real> pressure, const Field<Real> energy, const Field<Real> plastic_increment,
-    Field<Sym3> deviator, Field<Real> damage, Field<Byte> failed, Real dt,
-    const Field<int> step_active) {
+    Field<Sym3> deviator, Field<Real> damage, Field<Byte> failed, Real dt) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active.gpu()) return;
+    if (i >= n) return;
 
     const auto& row = table.gpu()[material.gpu()[i]];
     if (!row.active || failed.gpu()[i]) return;
@@ -31,7 +30,7 @@ void launch(Fields& f, const Field<ModelRow<JohnsonCookDamage>>& table, Real dt)
     const int n = int(f.N);
     johnson_cook_damage_kernel<<<blocks(n), threads>>>(
         n, f.material, table, f.pressure, f.energy, f.plastic_increment, f.deviator,
-        f.states.at(damage_state), f.failed, dt, f.step_active);
+        f.states.at(damage_state), f.failed, dt);
     SPH_CUDA(cudaGetLastError());
 }
 

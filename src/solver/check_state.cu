@@ -32,36 +32,30 @@ const char* describe(ErrorCode code) {
 // they are checked in the order in which the step computes them. The first
 // invalid one is closest to the cause.
 //
-// in:  velocity        velocity of each particle
-//      energy          internal energy per mass
-//      density         density
-//      stress          total stress, contains the results of all material models
-//      position        position
-//      id              number of the particle for the error message
-//      grid            only used to check that the position has a valid cell
-//      step            number of the step for the error message, 0 for the initial state
-//      step_active     0 if the neighbor list is outdated, then nothing is done
-// out: error_code      ErrorCode of the first error of the run
-//      error_particle  id of that particle
-//      error_step      step in which it happened
+// in:  velocity  velocity of each particle
+//      energy    internal energy per mass
+//      density   density
+//      stress    total stress, contains the results of all material models
+//      position  position
+//      id        number of the particle for the error message
+//      grid      only used to check that the position has a valid cell
+//      step      number of the step for the error message, 0 for the initial state
+// out: status    error_code, error_particle and error_step of the first error
 //
 // If there is an error already, all three stay as they are.
 __global__ void check_state_kernel(
-    const Field<Vec3>     velocity,
-    const Field<Real>     energy,
-    const Field<Real>     density,
-    const Field<Sym3>     stress,
-    const Field<Vec3>     position,
-    const Field<Index>    id,
-    const CellGrid        grid,
-    const uint64_t        step,
-    const Field<int>      step_active,
-          Field<int>      error_code,
-          Field<Index>    error_particle,
-          Field<uint64_t> error_step) {
+    const Field<Vec3>         velocity,
+    const Field<Real>         energy,
+    const Field<Real>         density,
+    const Field<Sym3>         stress,
+    const Field<Vec3>         position,
+    const Field<Index>        id,
+    const CellGrid            grid,
+    const uint64_t            step,
+          Field<SolverStatus> status) {
 
     const int i = thread_index();
-    if (i >= int(position.size()) || !*step_active.gpu()) return;
+    if (i >= int(position.size())) return;
 
     const Real rho = density.gpu()[i];
     const Vec3 x   = position.gpu()[i];
@@ -78,9 +72,10 @@ __global__ void check_state_kernel(
 
     // If several threads get here at the same time, only one of them finds no
     // error yet and stores its own, so the three values always belong together
-    if (atomicCAS(error_code.gpu(), int(ErrorCode::none), int(code)) != int(ErrorCode::none)) return;
-    error_particle.gpu()[0] = id.gpu()[i];
-    error_step.gpu()[0]     = step;
+    SolverStatus* out = status.gpu();
+    if (atomicCAS(&out->error_code, int(ErrorCode::none), int(code)) != int(ErrorCode::none)) return;
+    out->error_particle = id.gpu()[i];
+    out->error_step     = step;
 }
 
 void check_state(
@@ -91,21 +86,20 @@ void check_state(
     const int n = int(f.N);
     check_state_kernel<<<blocks(n), threads>>>(
         f.velocity, f.energy, f.density, f.stress, f.position, f.id,
-        grid, step, f.step_active,
-        f.error_code, f.error_particle, f.error_step);
+        grid, step, f.status);
     SPH_CUDA(cudaGetLastError());
 }
 
 void throw_on_error(Fields& f) {
-    f.error_code.sync_cpu();
-    const ErrorCode code = ErrorCode(f.error_code.cpu()[0]);
+    f.status.sync_cpu();
+    const SolverStatus& status = f.status.cpu()[0];
+
+    const ErrorCode code = ErrorCode(status.error_code);
     if (code == ErrorCode::none) return;
 
-    f.error_particle.sync_cpu();
-    f.error_step.sync_cpu();
     throw std::runtime_error(
-        "step " + std::to_string(f.error_step.cpu()[0]) +
-        ", particle " + std::to_string(f.error_particle.cpu()[0]) +
+        "step " + std::to_string(status.error_step) +
+        ", particle " + std::to_string(status.error_particle) +
         ": " + describe(code));
 }
 

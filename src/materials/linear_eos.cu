@@ -5,9 +5,9 @@ namespace sph {
 __global__ void linear_eos_kernel(
     int n, const Field<Index> material, const Field<ModelRow<LinearEos>> table,
     const Field<Mat3> velocity_grad, const Field<Real> density, Field<Real> pressure, Field<Real> sound_speed,
-    Real dt, const Field<int> step_active) {
+    Real dt) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active.gpu()) return;
+    if (i >= n) return;
 
     const auto& row = table.gpu()[material.gpu()[i]];
     if (!row.active) return;
@@ -19,8 +19,7 @@ __global__ void linear_eos_kernel(
 void launch(Fields& f, const Field<ModelRow<LinearEos>>& table, Real dt) {
     const int n = int(f.N);
     linear_eos_kernel<<<blocks(n), threads>>>(
-        n, f.material, table, f.velocity_grad, f.density, f.pressure, f.sound_speed, dt,
-        f.step_active);
+        n, f.material, table, f.velocity_grad, f.density, f.pressure, f.sound_speed, dt);
     SPH_CUDA(cudaGetLastError());
 }
 

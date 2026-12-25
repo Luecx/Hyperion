@@ -27,7 +27,8 @@ void update_positions(
     Real    dt,
     Real    skin);
 
-// Remembers the positions the neighbor list was built with and clears rebuild_needed
+// Remembers the positions the neighbor list was built with and clears
+// rebuild_needed, because the list is up to date now
 void store_reference_positions(Fields& f);
 
 } // namespace sph

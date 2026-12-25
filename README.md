@@ -23,7 +23,6 @@ The input file is required. `--help` lists all options:
 | `--alpha A`, `--beta B` | 1, 2 | artificial viscosity |
 | `--no-renormalize` | | do not correct the kernel gradients |
 | `--skin S` | 0.1 | extra search radius as a fraction of 2h, 0.001 to 1 |
-| `--check-every N` | 64 | steps launched before the CPU waits for the GPU, 1 to 1024 |
 | `--no-reuse` | | rebuild the neighbor list in every step |
 | `--log-every N` | 100 | steps between two lines of the table, 0 for no table |
 
@@ -120,8 +119,7 @@ compares a 6 km/s aluminium plate impact with the exact Hugoniot state.
 - `src/grid/`: `ParticleOrder` (Morton order), `CellGrid` (sparse grid) and `NeighborList`. Each class owns its fields and its CUB workspace.
 - `src/sph/*.h`: the SPH formulas.
 - `src/sph/*.cu`: sums over neighbors: gradient correction, forces (stress and artificial viscosity), velocity gradient.
-- `src/solver/solver.cu`: rebuild sequence, physical step sequence, one-time initialization.
-- `src/solver/dispatch.cu`: batching, device validity gate and retries, error handling.
+- `src/solver/solver.cu`: main loop, rebuild sequence, physical step sequence, one-time initialization.
 - `src/solver/integration_*.cu`: velocity, energy, density, total stress and position, one kernel per file.
 - `src/solver/check_state.cu`: the only check for invalid particles, once per step, with all error codes and messages.
 - `src/materials/material.h`: phases and runtime material definition.
@@ -143,17 +141,18 @@ The sparse grid is represented by keys and cell offsets, with cached neighboring
 cell indices. The particle neighbor list is CSR with 64-bit offsets. Dynamic
 fields retain their allocations until more capacity is required.
 
-The GPU flags the list stale once a particle moves at least 0.49 * skin from
-its reference position. Later queued steps cannot perform physics until a rebuild;
-the host counts committed steps and retries skipped steps. The position update
-and validity check share one kernel.
+Each step rebuilds the neighbor list if necessary, runs all kernels, checks the
+state, and then waits for the GPU once. The CPU reads one small `SolverStatus`:
+the first error, and whether the next step needs a new neighbor list. This is the
+case once a particle has moved at least 0.49 * skin from its reference position,
+which the kernel of the position update checks.
 
 Errors are checked in one place: `check_state` runs at the end of each step, and
 once for the initial state before the first sort. It checks velocity, energy,
 density, stress and position. The other kernels check nothing. A function
 without a valid result, for example an equation of state beyond its compression
 pole, writes NaN, which reaches the checked state in the same step. The host
-reads the first error at the usual batch boundary and reports it, for example
+reads the first error at the end of the step and reports it, for example
 "step 5, particle 42: nonpositive or nonfinite density". If several particles
 fail in the same step, any of them may be reported. The IDs match VTK, not the
 original external keyword node numbering.
@@ -173,16 +172,15 @@ VTK output is written only when `--output` or `--frames` is given.
 The correction and weighted-stress launches are now separate for clarity.
 See the production correction and density section below for the current formulation. Floating-point
 summation order can differ between rebuild schedules. In the console,
-rebuild_ms is total setup in the logged interval; sample is the last accepted
-physical step. avg GPU is the CUDA event interval divided by accepted steps
-(including gaps, rebuilds and skipped kernels), avg wall is wall-clock time.
+rebuild_ms is total setup in the logged interval; sample is the last step.
+avg GPU is the CUDA event interval divided by its steps (including gaps and rebuilds), avg wall is wall-clock time.
 
 ## Tests
 
 - CPU: command line options, math, Morton coordinates, kernel, elastic material, model, keyword reader, Johnson-Cook and Gruneisen material points.
 - GPU: sparse grid and exact CSR neighborhood vs brute force, sort ID mapping,
-  changed positions, invalid coordinates; every error of `check_state`, triggered on purpose; rigid translation checks batch
-  invalidation and retry; deforming wave checks fresh and reused CSR;
+  changed positions, invalid coordinates; every error of `check_state`, triggered on purpose; rigid translation checks
+  the rebuilds and the number of steps; deforming wave checks fresh and reused CSR;
   plate impact checks viscosity, EOS and a strengthless material against the Hugoniot.
 
 GPU compilation/execution must be verified with a CUDA toolkit and device.

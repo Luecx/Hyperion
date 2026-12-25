@@ -18,8 +18,8 @@ std::vector<ResultParticle> ordered(Solver& s) {
 }
 int main() try {
     int devices=0;if(cudaGetDeviceCount(&devices)!=cudaSuccess||devices==0){std::cout<<"SKIP: no CUDA device\n";return 77;}
-    // Translation exceeds the skin several times within a dispatch batch. Checks
-    // that skipped scheduled steps are retried and the physical clock is correct.
+    // Translation exceeds the skin several times. Checks that the rebuilds in
+    // between neither skip nor repeat a step.
     Model m;auto a=m.add_material({1,100,Real(0.25)});auto b=m.add_material({2,200,Real(0.25)});
     Real dx=Real(0.2),dt=Real(0.01);Vec3 velocity{Real(0.5),Real(-0.2),Real(0.1)};
     for(int i=0;i<27;++i){Index j=i%2?a:b;Real rho=m.materials()[j].density();m.add_particle({{dx*(i%3),dx*((i/3)%3),dx*(i/9)},velocity,rho*dx*dx*dx,j});}
@@ -36,7 +36,7 @@ int main() try {
     dx=Real(0.1);dt=Real(0.0005);
     for(int i=0;i<125;++i){Vec3 x{dx*(i%5),dx*((i/5)%5),dx*(i/25)};strain.add_particle({x,{Real(0.1)+Real(0.02)*(x.x()-Real(0.2)),0,0},dx*dx*dx,mat});}
     Config c=settings(Real(0.13),dt);
-    c.skin=Real(0.001); // deliberately small safety buffer; exercises rebuild, no-op and retry
+    c.skin=Real(0.001); // deliberately small safety buffer; rebuilds often
     c.reuse=false;Solver direct(strain,c);direct.run(20);auto ref=ordered(direct);
     c.reuse=true;Solver reused(strain,c);reused.run(20);auto v=ordered(reused);
     bool stressed=false;
@@ -96,5 +96,5 @@ int main() try {
     require(one.size()==1 && std::abs(one[0].x.x()-Real(0.0125))<Real(1e-6),"empty neighbor list failed");
     require(one[0].rho==1 && one[0].stress.xx()==0,"isolated particle state changed");
 
-    std::cout<<"PASS: reusable Verlet step accounting, forced rebuilds, fresh-CSR comparison\n";return 0;
+    std::cout<<"PASS: reusable Verlet list, forced rebuilds, fresh-CSR comparison\n";return 0;
 } catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

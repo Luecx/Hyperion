@@ -27,8 +27,7 @@ bool read_arguments(
     parser.option("--beta",  "B",  c.viscosity.beta,  Range<Real>::at_least(0),     "quadratic artificial viscosity");
     parser.flag("--no-renormalize", c.renormalize, false, "do not correct the kernel gradients");
 
-    parser.option("--skin",        "S", c.skin,        Range<Real>::between(min_skin, max_skin), "extra search radius as a fraction of 2h");
-    parser.option("--check-every", "N", c.check_every, Range<int>::between(1, max_check_every),  "steps launched before the CPU waits for the GPU");
+    parser.option("--skin", "S", c.skin, Range<Real>::between(min_skin, max_skin), "extra search radius as a fraction of 2h");
     parser.flag("--no-reuse", c.reuse, false, "rebuild the neighbor list in every step");
 
     parser.option("--log-every", "N", c.log_every, Range<int>::at_least(0), "steps between two lines of the table, 0 for no table");

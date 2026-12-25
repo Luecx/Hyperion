@@ -21,7 +21,6 @@ namespace sph {
 //      neighbors        neighbors of each particle
 //      viscosity        parameters of the artificial viscosity
 //      h                smoothing length, neighbors act up to a distance of 2h
-//      step_active      0 if this step is skipped
 // out: acceleration     a_i, overwritten
 //      energy_rate      q_i, heat per mass and time, overwritten
 __global__ void compute_forces_kernel(
@@ -34,12 +33,11 @@ __global__ void compute_forces_kernel(
     const NeighborList neighbors,
     const Viscosity    viscosity,
     const Real         h,
-    const Field<int>   step_active,
           Field<Vec3>  acceleration,
           Field<Real>  energy_rate) {
 
     const int i = thread_index();
-    if (i >= int(position.size()) || !*step_active.gpu()) return;
+    if (i >= int(position.size())) return;
 
     const Vec3 xi   = position.gpu()[i];
     const Vec3 vi   = velocity.gpu()[i];
@@ -94,7 +92,6 @@ void compute_forces(
         neighbors,
         viscosity,
         h,
-        f.step_active,
         f.acceleration,
         f.energy_rate);
     SPH_CUDA(cudaGetLastError());

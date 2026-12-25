@@ -6,18 +6,9 @@ namespace sph {
 
 __global__ void compute_correction_kernel(
     int n, const Field<Vec3> position, const Field<Real> mass, const Field<Real> density,
-    const NeighborList list, Field<Sym3> correction, Real h, bool enabled,
-    const Field<int> rebuild_needed, Field<int> step_active, Field<int> accepted_steps) {
+    const NeighborList list, Field<Sym3> correction, Real h, bool enabled) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-
-    // One thread decides for all later kernels of this step. The threads of this
-    // kernel must not read step_active, they check rebuild_needed themselves.
-    const bool active = !*rebuild_needed.gpu();
-    if (i == 0) {
-        *step_active.gpu() = active;
-        if (active) ++*accepted_steps.gpu();
-    }
-    if (i >= n || !active) return;
+    if (i >= n) return;
 
     const Vec3 xi  = position.gpu()[i];
     const Real rho = density.gpu()[i];
@@ -42,9 +33,9 @@ __global__ void compute_correction_kernel(
 
 __global__ void compute_weighted_stress_kernel(
     int n, const Field<Sym3> stress, const Field<Sym3> correction, const Field<Real> density,
-    Field<Mat3> weighted, const Field<int> step_active) {
+    Field<Mat3> weighted) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active.gpu()) return;
+    if (i >= n) return;
 
     weighted.gpu()[i] = weighted_stress(stress.gpu()[i], correction.gpu()[i], density.gpu()[i]);
 }
@@ -53,15 +44,14 @@ void compute_correction(Fields& f, const NeighborList& neighbors, Real h, bool e
     const int n = int(f.N);
 
     compute_correction_kernel<<<blocks(n), threads>>>(
-        n, f.position, f.mass, f.density, neighbors, f.correction, h, enabled,
-        f.rebuild_needed, f.step_active, f.accepted_steps);
+        n, f.position, f.mass, f.density, neighbors, f.correction, h, enabled);
     SPH_CUDA(cudaGetLastError());
 }
 
 void compute_weighted_stress(Fields& f) {
     const int n = int(f.N);
     compute_weighted_stress_kernel<<<blocks(n), threads>>>(
-        n, f.stress, f.correction, f.density, f.weighted_stress, f.step_active);
+        n, f.stress, f.correction, f.density, f.weighted_stress);
     SPH_CUDA(cudaGetLastError());
 }
 

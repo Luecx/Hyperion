@@ -21,6 +21,15 @@ namespace sph {
 inline constexpr const char* plastic_strain_state = "plastic_strain";
 inline constexpr const char* damage_state         = "damage";
 
+// Everything the CPU has to know after a time step. Kept together, so that one
+// small copy from the GPU is enough.
+struct SolverStatus {
+    int      rebuild_needed = 1;  // 1 if the neighbor list is missing or outdated
+    int      error_code     = 0;  // first error of the run, 0 if there is none
+    Index    error_particle = 0;  // id of the particle with the error
+    uint64_t error_step     = 0;  // step in which it happened
+};
+
 // All data of the particles and the status of the solver. The number of
 // particles N is fixed. Grid, sort order and neighbors are not stored here,
 // they belong to CellGrid, ParticleOrder and NeighborList.
@@ -62,16 +71,8 @@ struct Fields {
     // Positions at the last neighbor search, to detect when a new one is needed
     Field<Vec3>  reference_pos    {N};
 
-    // Solver status on the GPU, checked after each batch of steps
-    Field<int>   rebuild_needed   {1};
-    Field<int>   step_active      {1};
-    Field<int>   accepted_steps   {1};
-
-    // First error of the run, only written by check_state(). The code is 0 as
-    // long as there is no error, then the other two have no meaning.
-    Field<int>      error_code    {1};
-    Field<Index>    error_particle{1};  // id of the particle
-    Field<uint64_t> error_step    {1};
+    // Written by the kernels, read by the solver at the end of each step
+    Field<SolverStatus> status    {1};
 
     // Allocates the GPU side of all fields
     explicit Fields(size_t n) : N(checked(n)) {
@@ -80,8 +81,7 @@ struct Fields {
         malloc_gpu(real_buffer, vec3_buffer, sym3_buffer, index_buffer, byte_buffer);
         malloc_gpu(acceleration, energy_rate, plastic_increment, velocity_grad, correction,
                    weighted_stress, reference_pos);
-        malloc_gpu(rebuild_needed, step_active, accepted_steps,
-                   error_code, error_particle, error_step);
+        malloc_gpu(status);
     }
 
     Fields(const Fields&) = delete;

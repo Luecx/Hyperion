@@ -89,9 +89,7 @@ struct Pair {
         set(f.failed, Byte(0));
         set(f.material, Index(0));
         set(f.id, Index(7));
-        set(f.error_code, 0);
-        set(f.accepted_steps, 0);
-        set(f.step_active, 1);
+        set(f.status, SolverStatus{});
 
         order.compute(f.position, grid);
         f.reorder(order);
@@ -176,11 +174,6 @@ void test_check_state() {
         Pair pair(fluid);
         c.change(pair.f);
 
-        set(pair.f.step_active, 0);
-        check_state(pair.f, pair.grid, 3);
-        require(read_error(pair.f).empty(), "skipped step reports an error");
-
-        set(pair.f.step_active, 1);
         check_state(pair.f, pair.grid, 3);
         require(read_error(pair.f) == message(3, c.reason), "check_state misses: " + c.reason);
         if (c.reason.empty()) continue;

@@ -6,10 +6,9 @@ namespace sph {
 __global__ void compute_kinematics_kernel(
     int n, const Field<Vec3> position, const Field<Vec3> velocity, const Field<Real> mass,
     const Field<Real> density, const Field<Sym3> correction, const NeighborList list,
-    Real h, Field<Mat3> velocity_grad,
-    const Field<int> step_active) {
+    Real h, Field<Mat3> velocity_grad) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active.gpu()) return;
+    if (i >= n) return;
 
     const Real rho = density.gpu()[i];
     const Vec3 xi  = position.gpu()[i];
@@ -30,7 +29,7 @@ void compute_kinematics(Fields& f, const NeighborList& neighbors, Real h) {
     const int n = int(f.N);
     compute_kinematics_kernel<<<blocks(n), threads>>>(
         n, f.position, f.velocity, f.mass, f.density, f.correction, neighbors, h,
-        f.velocity_grad, f.step_active);
+        f.velocity_grad);
     SPH_CUDA(cudaGetLastError());
 }
 

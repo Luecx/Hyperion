@@ -4,10 +4,9 @@ namespace sph {
 
 __global__ void gruneisen_kernel(
     int n, const Field<Index> material, const Field<ModelRow<Gruneisen>> table,
-    const Field<Real> density, const Field<Real> energy, Field<Real> pressure, Field<Real> sound_speed,
-    const Field<int> step_active) {
+    const Field<Real> density, const Field<Real> energy, Field<Real> pressure, Field<Real> sound_speed) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active.gpu()) return;
+    if (i >= n) return;
 
     const auto& row = table.gpu()[material.gpu()[i]];
     if (!row.active) return;
@@ -19,7 +18,7 @@ __global__ void gruneisen_kernel(
 void launch(Fields& f, const Field<ModelRow<Gruneisen>>& table, Real) {
     const int n = int(f.N);
     gruneisen_kernel<<<blocks(n), threads>>>(
-        n, f.material, table, f.density, f.energy, f.pressure, f.sound_speed, f.step_active);
+        n, f.material, table, f.density, f.energy, f.pressure, f.sound_speed);
     SPH_CUDA(cudaGetLastError());
 }
 

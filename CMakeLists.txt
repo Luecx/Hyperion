@@ -50,7 +50,6 @@ if(SPH_ENABLE_CUDA)
 
     add_library(sph STATIC
         src/solver/solver.cu
-        src/solver/dispatch.cu
         src/solver/profiling.cpp
         src/solver/integration_velocity.cu
         src/solver/integration_energy.cu

@@ -14,7 +14,6 @@ namespace sph {
 //         density        density rho from before this step
 //         energy_rate    heating per mass from the artificial viscosity
 //         dt             time step
-//         step_active    0 if the neighbor list is outdated, then nothing is done
 // in/out: energy         internal energy per mass
 __global__ void update_energy_kernel(
     const Field<Sym3> stress,
@@ -22,11 +21,10 @@ __global__ void update_energy_kernel(
     const Field<Real> density,
     const Field<Real> energy_rate,
     const Real        dt,
-    const Field<int>  step_active,
           Field<Real> energy) {
 
     const int i = thread_index();
-    if (i >= int(energy.size()) || !*step_active.gpu()) return;
+    if (i >= int(energy.size())) return;
 
     // Work done by the stress, per volume and time
     const Real stress_power = ddot(stress.gpu()[i], velocity_grad.gpu()[i]);
@@ -37,7 +35,7 @@ __global__ void update_energy_kernel(
 void update_energy(Fields& f, Real dt) {
     const int n = int(f.N);
     update_energy_kernel<<<blocks(n), threads>>>(
-        f.stress, f.velocity_grad, f.density, f.energy_rate, dt, f.step_active, f.energy);
+        f.stress, f.velocity_grad, f.density, f.energy_rate, dt, f.energy);
     SPH_CUDA(cudaGetLastError());
 }
 

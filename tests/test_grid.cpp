@@ -171,8 +171,6 @@ void test_no_neighbors() {
     fill(f, {{0, 0, 0}});
     set(f.mass, Real(1));
     set(f.density, Real(1));
-    clear(f.rebuild_needed);
-    clear(f.accepted_steps);
 
     NeighborList list(1);
     clear(list.offsets);
@@ -181,7 +179,6 @@ void test_no_neighbors() {
     const Sym3 B = read(f.correction)[0];
     require(B.xx() == 0 && B.yy() == 0 && B.zz() == 0,
             "empty support produced a nonzero operator");
-    require(read(f.accepted_steps)[0] == 1 && read(f.step_active)[0] == 1, "step not accepted");
 }
 
 int main() try {

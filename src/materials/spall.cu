@@ -4,9 +4,9 @@ namespace sph {
 
 __global__ void spall_kernel(
     int n, const Field<Index> material, const Field<ModelRow<SpallCutoff>> table,
-    Field<Real> pressure, Field<Byte> failed, const Field<int> step_active) {
+    Field<Real> pressure, Field<Byte> failed) {
     const int i = int(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= n || !*step_active.gpu()) return;
+    if (i >= n) return;
 
     const auto& row = table.gpu()[material.gpu()[i]];
     if (!row.active) return;
@@ -16,7 +16,7 @@ __global__ void spall_kernel(
 
 void launch(Fields& f, const Field<ModelRow<SpallCutoff>>& table, Real) {
     const int n = int(f.N);
-    spall_kernel<<<blocks(n), threads>>>(n, f.material, table, f.pressure, f.failed, f.step_active);
+    spall_kernel<<<blocks(n), threads>>>(n, f.material, table, f.pressure, f.failed);
     SPH_CUDA(cudaGetLastError());
 }
 

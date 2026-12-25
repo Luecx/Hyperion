@@ -9,6 +9,7 @@
 #include "materials/history.h"
 #include "materials/pipeline.h"
 #include "solver/profiling.h"
+#include <chrono>
 #include <string>
 
 namespace sph {
@@ -31,21 +32,25 @@ class Solver {
     CellGrid grid_;
     ParticleOrder order_;
     NeighborList neighbors_;
-    const int dispatch_limit_;
 
-    bool rebuild_required_ = true;
-    bool header_written_ = false;
-    uint64_t iteration_ = 0;
+    uint64_t iteration_ = 0; // number of completed steps
+
+    // Only for the table
     Profiling timing_;
+    bool header_written_ = false;
+    std::chrono::steady_clock::time_point interval_start_{};
+    int interval_steps_ = 0;
+    int interval_rebuilds_ = 0;
+    float interval_rebuild_ms_ = 0;
 
     // Numerical algorithm
     void rebuild_neighbors();
-    void iteration(uint64_t step, bool profile);
+    void iteration();
 
-    // Dispatch, validation and monitoring
-    void execute(int steps, bool report);
-    void print_header() const;
-    void print_report(int steps, double wall_ms, int rebuilds, float rebuild_ms);
+    // Table on the console, one line per interval
+    void print_header();
+    void start_interval();
+    void print_report();
 
 public:
     Solver(const Model& model, Config config);
@@ -53,9 +58,15 @@ public:
     Solver(const Solver&) = delete;
     Solver& operator=(const Solver&) = delete;
 
+    // One time step. Throws if it leads to an invalid state.
     void step();
+
+    // Several time steps, prints the table
     void run(int steps);
+
+    // Waits for the GPU and throws if there has been an error
     void synchronize();
+
     std::vector<ResultParticle> download();
     void write_vtk(const std::string& path);
 };
